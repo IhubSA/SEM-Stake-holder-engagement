@@ -2,7 +2,21 @@
    PROTOTYPE: all data lives in this browser's localStorage. All people, businesses
    and records are fictional demo data generated below. */
 
-const STORE_KEY = 'seh_prototype_v1';
+const STORE_KEY = 'seh_prototype_v2';
+
+/* Who may submit each form. 'admin' (the SEM) can always submit everything. */
+const SUBMIT_ROLES = [['clo', 'CLO'], ['contractor', 'Site contractor'], ['public', 'Public / stakeholders']];
+const DEFAULT_ACCESS = {
+  engagement: ['clo'],
+  grievance: ['clo', 'public'],
+  request: ['clo', 'public'],
+  employment: ['clo', 'contractor'],
+  procurement: ['contractor'],
+  headcount: ['contractor'],
+  smme: ['clo', 'public']
+};
+const DEFAULT_SLA = { ackDays: 7, resolveDays: 30, reqResolveDays: 45, empResolveDays: 14, returnDueDay: 7, warnDays: 3,
+  escalation: [{ days: 5, to: 'CLO' }, { days: 7, to: 'Lizelle (SEM)' }, { days: 30, to: 'Client manager' }] };
 
 const STATUSES = ['Pending review', 'Open', 'In progress', 'Escalated', 'Closed'];
 const CLOSED_STATUSES = ['Closed'];
@@ -153,6 +167,7 @@ const REGISTERS = {
 const REGISTER_ORDER = ['engagement', 'grievance', 'request', 'employment', 'procurement', 'headcount', 'smme'];
 
 /* ---------- Seeded random for repeatable demo data ---------- */
+function clone(o) { return JSON.parse(JSON.stringify(o)); }
 function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }; }
 
 function isoDate(d) { return d.toISOString().slice(0, 10); }
@@ -172,15 +187,28 @@ function buildSeed() {
     { id: 'p1', clientId: 'c1', name: 'Notsi PV', code: 'NOT', start: '2026-05-01',
       towns: [{ name: 'Dealesville', code: 'DV' }, { name: 'Boshof', code: 'BO' }, { name: 'Hertzogville', code: 'HZ' }],
       contractors: ['Contractor A (EPC)', 'Contractor B (Civils)', 'Contractor C (Electrical)', 'Contractor D (Security)', 'Contractor E (Transport)'],
-      sep: SEP_DEFAULT, ackDays: 7, resolveDays: 30 },
+      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), access: clone(DEFAULT_ACCESS) },
     { id: 'p2', clientId: 'c1', name: 'Boshof BESS', code: 'BBS', start: '2026-08-01',
       towns: [{ name: 'Boshof', code: 'BO' }, { name: 'Dealesville', code: 'DV' }],
       contractors: ['Contractor A (EPC)', 'Contractor F (Battery systems)'],
-      sep: SEP_DEFAULT, ackDays: 7, resolveDays: 30 },
+      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), access: clone(DEFAULT_ACCESS) },
     { id: 'p3', clientId: 'c2', name: 'Karee Wind Farm', code: 'KWF', start: '2026-06-01',
       towns: [{ name: 'Loeriesfontein', code: 'LF' }, { name: 'Brandvlei', code: 'BV' }],
       contractors: ['Contractor G (Turbines)', 'Contractor H (Roads)', 'Contractor I (Catering)'],
-      sep: SEP_DEFAULT, ackDays: 5, resolveDays: 21 }
+      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), ackDays: 5, resolveDays: 21, access: clone(DEFAULT_ACCESS),
+      escalation: [{ days: 3, to: 'CLO' }, { days: 5, to: 'Lizelle (SEM)' }, { days: 21, to: 'Client manager' }] }
+  ];
+  projects[2].access.procurement = ['clo', 'contractor']; // example: this client lets CLOs log procurement too
+
+  const users = [
+    { id: 'u1', name: 'Lizelle', title: 'SEM (admin)', role: 'admin' },
+    { id: 'u2', name: 'Thabo', title: 'CLO – Dealesville & Boshof', role: 'clo', projectIds: ['p1'], towns: ['Dealesville', 'Boshof'] },
+    { id: 'u3', name: 'Lerato', title: 'CLO – Hertzogville & Boshof BESS', role: 'clo', projectIds: ['p1', 'p2'], towns: ['Hertzogville', 'Boshof'] },
+    { id: 'u4', name: 'Site rep', title: 'Contractor A (EPC)', role: 'contractor', projectIds: ['p1', 'p2'], contractor: 'Contractor A (EPC)' },
+    { id: 'u5', name: 'Site rep', title: 'Contractor D (Security)', role: 'contractor', projectIds: ['p1'], contractor: 'Contractor D (Security)' },
+    { id: 'u6', name: 'Client', title: 'Demo Solar (read-only)', role: 'client', clientId: 'c1' },
+    { id: 'u7', name: 'Client', title: 'Demo Wind (read-only)', role: 'client', clientId: 'c2' },
+    { id: 'u8', name: 'Stakeholder', title: 'public form', role: 'public' }
   ];
 
   const records = { engagement: [], grievance: [], request: [], employment: [], procurement: [], headcount: [], smme: [] };
@@ -299,11 +327,15 @@ function buildSeed() {
       const dm = new Date(proj.start + 'T00:00:00Z'); dm.setUTCMonth(dm.getUTCMonth() + m);
       const mon = isoDate(dm).slice(0, 7);
       if (mon >= curMonth) break; // current month's return not yet due
-      proj.contractors.slice(0, 4).forEach((c, ci) => {
+      const lastMonth = (() => { const d = new Date(curMonth + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return isoDate(d).slice(0, 7); })();
+      proj.contractors.forEach((c, ci) => {
+        if (mon === lastMonth && ((pi === 0 && ci === 3) || (pi === 2 && ci === 2))) return; // late returns, to show the flag
+        if (mon === lastMonth && pi === 0 && ci === 1) { /* submitted, waiting for review */ }
         const town = proj.towns[ci % proj.towns.length];
         const local = Math.max(0, Math.round((ci === 0 ? 40 : 12) * Math.min(1, (m + 1) / 4) + int(-3, 6)));
         add('headcount', proj, town, { _created: mon + '-28', month: mon, contractor: c, town: town.name, local, nonLocal: int(2, ci === 0 ? 25 : 8),
-          women: Math.round(local * (0.2 + R() * 0.2)), youth: Math.round(local * (0.4 + R() * 0.25)), localSpend: int(20, 300) * 1000, status: 'Closed' }, 'Contractor');
+          women: Math.round(local * (0.2 + R() * 0.2)), youth: Math.round(local * (0.4 + R() * 0.25)), localSpend: int(20, 300) * 1000,
+          status: mon === lastMonth && pi === 0 && ci === 1 ? 'Pending review' : 'Closed' }, 'Contractor');
       });
     }
   });
@@ -315,5 +347,16 @@ function buildSeed() {
   add('request', p1, p1.towns[0], { dateReceived: addDays(today, -1), town: 'Dealesville', requester: 'Re a Gola Soccer Club', phone: '0721234567', category: 'Sponsorship',
     description: 'Kit and transport for the under-15 team to play in the district league.', amount: 15000, status: 'Pending review' }, 'Stakeholder');
 
-  return { version: 1, clients, projects, records, counters, createdAt: today };
+  add('grievance', p1, p1.towns[0], { town: 'Dealesville', complainant: 'Kgomotso Seleka', phone: '0731112233', category: 'Employment / labour',
+    nature: 'Says he was promised a general worker position and then replaced by someone from outside town.', dateOccurred: addDays(today, -29), dateReported: addDays(today, -28),
+    lodged: 'CLO in person', dateAck: addDays(today, -27), resolution: 'Meeting with Contractor B arranged.', status: 'In progress' }, 'CLO');
+  add('grievance', p1, p1.towns[1], { town: 'Boshof', complainant: 'Boshof taxi association', phone: '0824445566', category: 'Safety',
+    nature: 'Abnormal load trucks blocking the taxi rank in the mornings.', dateOccurred: addDays(today, -6), dateReported: addDays(today, -5),
+    lodged: 'Phone call / WhatsApp', status: 'Open' }, 'CLO');
+  add('employment', p1, p1.towns[0], { date: addDays(today, -12), town: 'Dealesville', contractor: 'Contractor A (EPC)', issue: 'Workers ask for payslips to be issued on time.',
+    owner: 'Contractor A HR', nextSteps: 'Contractor to confirm payslip dates.', status: 'Open' }, 'Contractor');
+  add('procurement', p1, p1.towns[0], { month: today.slice(0, 7), town: 'Dealesville', contractor: 'Contractor A (EPC)', smme: verifiedSmme[0].businessName,
+    goods: 'Catering for site induction', value: 18500, comments: '', status: 'Pending review' }, 'Contractor');
+
+  return { version: 2, clients, projects, users, records, counters, createdAt: today };
 }

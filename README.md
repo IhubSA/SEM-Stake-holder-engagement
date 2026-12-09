@@ -12,9 +12,12 @@ A clickable prototype for Coombs Consulting. It shows how stakeholder engagement
 | **Registers** | Engagement, Grievances, Requests (CSI), Employment, Procurement, Contractor returns (headcount) and the SMME register. Search and filter them, open any record to edit it, and download Excel (one register or all), CSV or PDF/print |
 | **Capture** | Phone-friendly forms with dropdowns from each project's lists, a photo for evidence, GPS location and auto reference numbers (e.g. `NOT-G-DV-016`). Works offline once loaded |
 | **Stakeholder form** | Public, low-data form per project (`#/s/NOT`): register a business, report a problem (anonymous allowed), request support, check a reference |
-| **Review** | Stakeholder submissions wait here for the SEM to approve, verify or reject |
-| **Setup** | Clients and projects, per-project towns, contractors, SEP categories, grievance deadlines, plus each project's stakeholder link and QR code |
-| **Viewing as** | Switch between the SEM (admin), a CLO, a client viewer (read-only, personal details restricted, own projects only) and a stakeholder |
+| **Review** | Stakeholder and contractor submissions wait here for the SEM to approve, verify or reject |
+| **Alerts** | Reminders before deadlines, overdue alerts and grievance escalation steps, shown as the WhatsApp and email messages the live system would send. Lizelle also gets a weekly summary preview |
+| **Setup** | Clients and projects. Each project has its own towns, contractors, SEP categories and deadlines (grievances, requests, employment issues, contractor returns, "due soon" warning). It also has a grievance escalation ladder, a **who can submit each form** grid (CLO / site contractor / public) and a stakeholder link with QR code |
+| **Viewing as** | Log in as different people: Lizelle (SEM admin); two CLOs who only see their own towns; two site contractors who only see their own company's forms and records, and whose submissions go to review; two client viewers (read-only, own projects only, personal details hidden); or a stakeholder using the public form |
+
+**Deadline flags:** items show an amber **Due in Xd** pill a few days before the deadline and a red **Overdue** / **Not acknowledged** pill after it. They appear on the dashboard, in the registers and on each record. Late contractor monthly returns are flagged on the dashboard and on the contractor's own home screen.
 
 Demo data: 2 clients and 3 projects (Notsi PV, Boshof BESS, Karee Wind Farm). Use **Reset demo data** in the yellow banner at any time.
 
