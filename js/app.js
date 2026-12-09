@@ -1,0 +1,727 @@
+/* Stakeholder Engagement Hub – prototype app (vanilla JS, no build step). */
+(function () {
+  'use strict';
+
+  // ---------- Storage ----------
+  let db;
+  function load() {
+    try { const raw = localStorage.getItem(STORE_KEY); if (raw) { db = JSON.parse(raw); return; } } catch (e) { /* ignore */ }
+    db = buildSeed(); save();
+  }
+  function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch (e) { toast('Storage full – photo may be too large. Record not saved on this device.', 'warn'); } }
+  function resetDemo() { db = buildSeed(); save(); }
+
+  const ROLES = {
+    admin: { label: 'Lizelle – SEM (admin)', short: 'SEM admin' },
+    clo: { label: 'CLO – field officer (Notsi PV, Boshof BESS)', short: 'CLO' },
+    client: { label: 'Client viewer – Demo Solar', short: 'Client viewer' },
+    public: { label: 'Stakeholder – public form', short: 'Stakeholder' }
+  };
+  const state = {
+    role: localStorage.getItem('seh_role') || 'admin',
+    projectId: localStorage.getItem('seh_project') || 'all',
+    town: 'all', period: 'all', search: '', statusFilter: 'all', charts: []
+  };
+
+  // ---------- Helpers ----------
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const today = () => new Date().toISOString().slice(0, 10);
+  const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 864e5);
+  const rand = n => Math.floor(Math.random() * n);
+  const money = v => 'R ' + Math.round(Number(v) || 0).toLocaleString('en-ZA').replace(/,/g, ' ');
+  const fmtDate = iso => { if (!iso) return ''; const d = new Date(iso.length === 7 ? iso + '-01' : iso); if (isNaN(d)) return iso;
+    return iso.length === 7 ? d.toLocaleDateString('en-ZA', { month: 'short', year: 'numeric' }) : d.toLocaleDateString('en-ZA', { day: '2-digit', month: 'short', year: 'numeric' }); };
+  const project = id => db.projects.find(p => p.id === id);
+  const client = id => db.clients.find(c => c.id === id);
+
+  function toast(msg, kind = 'ok') {
+    const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; document.body.appendChild(t);
+    setTimeout(() => t.classList.add('show'), 10); setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, 3800);
+  }
+
+  function statusesFor(reg) {
+    if (reg === 'smme') return ['Pending review', 'Verified', 'Inactive'];
+    if (reg === 'headcount') return ['Pending review', 'Closed'];
+    return STATUSES;
+  }
+  const isClosed = r => ['Closed', 'Verified', 'Inactive'].includes(r.status);
+  const statusClass = s => 'st-' + String(s).toLowerCase().replace(/\s+/g, '-');
+
+  // ---------- Scope ----------
+  function visibleProjects() {
+    if (state.role === 'clo') return db.projects.filter(p => ['p1', 'p2'].includes(p.id));
+    if (state.role === 'client') return db.projects.filter(p => p.clientId === 'c1');
+    return db.projects;
+  }
+  function scopeProjects() {
+    const vis = visibleProjects();
+    if (state.projectId !== 'all' && vis.some(p => p.id === state.projectId)) return vis.filter(p => p.id === state.projectId);
+    return vis;
+  }
+  function periodStart() {
+    const d = new Date();
+    if (state.period === 'month') return new Date(d.getFullYear(), d.getMonth(), 1).toISOString().slice(0, 10);
+    if (state.period === '3m') { d.setMonth(d.getMonth() - 3); return d.toISOString().slice(0, 10); }
+    if (state.period === '6m') { d.setMonth(d.getMonth() - 6); return d.toISOString().slice(0, 10); }
+    return '0000';
+  }
+  function recDate(reg, r) {
+    const f = { engagement: 'date', grievance: 'dateReported', request: 'dateReceived', employment: 'date', procurement: 'month', headcount: 'month', smme: 'createdAt' }[reg];
+    return r[f] || r.createdAt || '';
+  }
+  function scoped(reg, opts = {}) {
+    const ids = scopeProjects().map(p => p.id);
+    let rows = db.records[reg].filter(r => ids.includes(r.projectId));
+    if (state.role === 'client') rows = rows.filter(r => r.status !== 'Pending review'); // clients only see reviewed records
+    if (opts.town !== false && state.town !== 'all') rows = rows.filter(r => r.town === state.town);
+    if (opts.period) { const ps = periodStart(); rows = rows.filter(r => recDate(reg, r) >= ps.slice(0, recDate(reg, r).length)); }
+    return rows;
+  }
+  function townsInScope() { return [...new Set(scopeProjects().flatMap(p => p.towns.map(t => t.name)))]; }
+
+  // Grievance timeliness
+  function grvMetrics(r) {
+    const p = project(r.projectId) || { ackDays: 7, resolveDays: 30 };
+    const ackDays = r.dateAck ? daysBetween(r.dateReported, r.dateAck) : null;
+    const end = r.dateResolved || today();
+    const openDays = r.dateReported ? daysBetween(r.dateReported, end) : null;
+    const ackLate = r.status !== 'Pending review' && (r.dateAck ? ackDays > p.ackDays : daysBetween(r.dateReported, today()) > p.ackDays);
+    const overdue = !isClosed(r) && openDays > p.resolveDays;
+    return { ackDays, openDays, ackLate, overdue };
+  }
+
+  // ---------- Layout ----------
+  function navItems() {
+    if (state.role === 'public') return [];
+    const items = [['dashboard', '📊', 'Dashboard'], ['registers', '🗂️', 'Registers']];
+    if (state.role !== 'client') items.push(['capture', '➕', 'Capture']);
+    if (state.role === 'admin') { items.push(['review', '📥', 'Review']); items.push(['setup', '⚙️', 'Setup']); }
+    return items;
+  }
+
+  function shell(view, inner) {
+    const vis = visibleProjects();
+    const pending = REGISTER_ORDER.reduce((n, reg) => n + db.records[reg].filter(r => r.status === 'Pending review').length, 0);
+    const roleOpts = Object.entries(ROLES).map(([k, v]) => `<option value="${k}" ${k === state.role ? 'selected' : ''}>${esc(v.label)}</option>`).join('');
+    const projOpts = `<option value="all">All my projects (${vis.length})</option>` + vis.map(p => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(client(p.clientId).short)}</option>`).join('');
+    const nav = navItems().map(([k, ic, lb]) => `<a href="#/${k}" class="nav-item ${view === k ? 'active' : ''}"><span class="ic">${ic}</span><span>${lb}</span>${k === 'review' && pending ? `<b class="badge">${pending}</b>` : ''}</a>`).join('');
+    return `
+      <div class="proto-banner">Prototype · demo data only, stored in this browser · <a href="#" data-act="reset">Reset demo data</a></div>
+      <header class="topbar">
+        <div class="brand"><div class="logo">SE</div><div><div class="brand-name">Stakeholder Engagement Hub</div><div class="brand-sub">Coombs Consulting prototype</div></div></div>
+        <div class="top-controls">
+          <label class="ctl"><span>Project</span><select id="projSel">${projOpts}</select></label>
+          <label class="ctl"><span>Viewing as</span><select id="roleSel">${roleOpts}</select></label>
+          <span class="net ${navigator.onLine ? 'on' : 'off'}" id="netState">${navigator.onLine ? 'Online' : 'Offline – saving on device'}</span>
+        </div>
+      </header>
+      <div class="layout">
+        <nav class="sidenav">${nav}</nav>
+        <main class="main" id="main">${inner}</main>
+      </div>`;
+  }
+
+  // ---------- Router ----------
+  function route() {
+    state.charts.forEach(c => c.destroy()); state.charts = []; $$('.modal-bg').forEach(m => m.remove());
+    const parts = (location.hash || '#/dashboard').slice(2).split('/');
+    const view = parts[0] || 'dashboard';
+    const app = $('#app');
+    if (view === 's') { app.innerHTML = portal(parts[1], parts[2]); bindPortal(parts[1], parts[2]); window.scrollTo(0, 0); return; }
+    if (state.role === 'public') { const p = visibleProjects()[0]; location.hash = '#/s/' + p.code; return; }
+    const allowed = navItems().map(n => n[0]);
+    if (!allowed.includes(view)) { location.hash = '#/dashboard'; return; }
+    let inner = '';
+    if (view === 'dashboard') inner = dashboard();
+    if (view === 'registers') inner = registers(parts[1] || 'engagement');
+    if (view === 'capture') inner = capture(parts[1]);
+    if (view === 'review') inner = review();
+    if (view === 'setup') inner = setup();
+    app.innerHTML = shell(view, inner);
+    bindShell();
+    if (view === 'dashboard') drawCharts();
+    if (view === 'registers') bindRegisters(parts[1] || 'engagement');
+    if (view === 'capture') bindCapture(parts[1]);
+    if (view === 'review') bindReview();
+    if (view === 'setup') bindSetup();
+  }
+
+  function bindShell() {
+    $('#roleSel').onchange = e => {
+      state.role = e.target.value; localStorage.setItem('seh_role', state.role);
+      if (!visibleProjects().some(p => p.id === state.projectId)) state.projectId = 'all';
+      state.town = 'all';
+      if (state.role === 'public') location.hash = '#/s/' + visibleProjects()[0].code; else { location.hash = '#/dashboard'; route(); }
+    };
+    $('#projSel').onchange = e => { state.projectId = e.target.value; state.town = 'all'; localStorage.setItem('seh_project', state.projectId); route(); };
+    const r = $('[data-act=reset]'); if (r) r.onclick = e => { e.preventDefault(); if (confirm('Reset all demo data on this device?')) { resetDemo(); toast('Demo data reset'); route(); } };
+  }
+
+  // ---------- Dashboard ----------
+  function filterBar(extra = '') {
+    const towns = townsInScope();
+    return `<div class="filters">
+      <label class="ctl"><span>Town</span><select id="fTown"><option value="all">All towns</option>${towns.map(t => `<option ${t === state.town ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+      <label class="ctl"><span>Period</span><select id="fPeriod">${[['all', 'All time'], ['month', 'This month'], ['3m', 'Last 3 months'], ['6m', 'Last 6 months']].map(([v, l]) => `<option value="${v}" ${v === state.period ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
+      ${extra}</div>`;
+  }
+
+  function latestHeadcount() {
+    const rows = scoped('headcount').filter(r => r.status !== 'Pending review');
+    if (!rows.length) return { month: '', local: 0, women: 0, youth: 0, nonLocal: 0 };
+    const byProjMonth = {};
+    rows.forEach(r => { const k = r.projectId; if (!byProjMonth[k] || r.month > byProjMonth[k]) byProjMonth[k] = r.month; });
+    const latest = rows.filter(r => r.month === byProjMonth[r.projectId]);
+    const sum = f => latest.reduce((a, r) => a + (Number(r[f]) || 0), 0);
+    return { month: Object.values(byProjMonth).sort().pop(), local: sum('local'), women: sum('women'), youth: sum('youth'), nonLocal: sum('nonLocal') };
+  }
+
+  function openItems() {
+    const out = [];
+    ['grievance', 'request', 'engagement', 'employment', 'procurement'].forEach(reg => {
+      scoped(reg).filter(r => !isClosed(r)).forEach(r => {
+        const m = reg === 'grievance' ? grvMetrics(r) : {};
+        out.push({ reg, r, date: recDate(reg, r), overdue: !!m.overdue, ackLate: !!m.ackLate });
+      });
+    });
+    return out.sort((a, b) => (b.overdue - a.overdue) || ((b.reg === 'grievance') - (a.reg === 'grievance')) || a.date.localeCompare(b.date));
+  }
+
+  function dashboard() {
+    const scope = scopeProjects();
+    const eng = scoped('engagement', { period: true });
+    const grvAll = scoped('grievance');
+    const grvOpen = grvAll.filter(r => !isClosed(r) && r.status !== 'Pending review');
+    const grvOver = grvOpen.filter(r => grvMetrics(r).overdue);
+    const resolved = grvAll.filter(r => r.dateResolved && r.dateReported);
+    const avgRes = resolved.length ? Math.round(resolved.reduce((a, r) => a + daysBetween(r.dateReported, r.dateResolved), 0) / resolved.length) : 0;
+    const proc = scoped('procurement', { period: true }).reduce((a, r) => a + (Number(r.value) || 0), 0);
+    const hc = latestHeadcount();
+    const smme = scoped('smme');
+    const reqOpen = scoped('request').filter(r => !isClosed(r) && r.status !== 'Pending review').length;
+    const pend = REGISTER_ORDER.reduce((n, reg) => n + scoped(reg, { town: false }).filter(r => r.status === 'Pending review').length, 0);
+    const items = openItems();
+    const title = state.projectId === 'all' ? (state.role === 'client' ? client('c1').name + ' – all projects' : 'All clients and projects') : scope[0].name + ' · ' + client(scope[0].clientId).name;
+
+    const kpi = (label, value, sub = '', cls = '', link = '') => `<a class="kpi ${cls}" ${link ? `href="${link}"` : ''}><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></a>`;
+
+    let compare = '';
+    if (scope.length > 1) {
+      compare = `<section class="card"><h3>Projects at a glance</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>Project</th><th>Client</th><th class="num">Engagements</th><th class="num">Open grievances</th><th class="num">Overdue</th><th class="num">Local procurement</th><th class="num">SMMEs</th></tr></thead><tbody>${
+        scope.map(p => { const g = db.records.grievance.filter(r => r.projectId === p.id && !isClosed(r) && r.status !== 'Pending review');
+          return `<tr class="clickable" data-proj="${p.id}"><td><b>${esc(p.name)}</b></td><td>${esc(client(p.clientId).short)}</td><td class="num">${db.records.engagement.filter(r => r.projectId === p.id).length}</td><td class="num">${g.length}</td><td class="num ${g.filter(r => grvMetrics(r).overdue).length ? 'bad' : ''}">${g.filter(r => grvMetrics(r).overdue).length}</td><td class="num">${money(db.records.procurement.filter(r => r.projectId === p.id).reduce((a, r) => a + (+r.value || 0), 0))}</td><td class="num">${db.records.smme.filter(r => r.projectId === p.id).length}</td></tr>`; }).join('')
+      }</tbody></table></div></section>`;
+    }
+
+    return `
+      <div class="page-head"><div><h1>Dashboard</h1><div class="muted">${esc(title)}</div></div>${filterBar()}</div>
+      ${pend && state.role === 'admin' ? `<a class="alert" href="#/review">📥 ${pend} new submission${pend > 1 ? 's' : ''} from stakeholders waiting for your review</a>` : ''}
+      <div class="kpis">
+        ${kpi('Engagements', eng.length, state.period === 'all' ? 'all time' : 'in period', '', '#/registers/engagement')}
+        ${kpi('Open grievances', grvOpen.length, grvOver.length ? `<span class="bad">${grvOver.length} overdue</span>` : 'none overdue', grvOver.length ? 'warn' : '', '#/registers/grievance')}
+        ${kpi('Avg days to resolve', avgRes || '–', resolved.length + ' grievances resolved', '', '#/registers/grievance')}
+        ${kpi('Local procurement', money(proc), state.period === 'all' ? 'all time' : 'in period', '', '#/registers/procurement')}
+        ${kpi('Local workers', hc.local, hc.month ? `${fmtDate(hc.month)} · ${hc.local ? Math.round(hc.women / hc.local * 100) : 0}% women · ${hc.local ? Math.round(hc.youth / hc.local * 100) : 0}% youth` : 'no returns yet', '', '#/registers/headcount')}
+        ${kpi('Registered SMMEs', smme.filter(s => s.status === 'Verified').length, smme.filter(s => s.status === 'Pending review').length + ' awaiting verification', '', '#/registers/smme')}
+        ${kpi('Open CSI requests', reqOpen, 'funding, donations, sponsorship', '', '#/registers/request')}
+        ${kpi('Open items', items.length, 'across all registers', '', '#open')}
+      </div>
+      ${compare}
+      <div class="grid2">
+        <section class="card"><h3>SEP compliance: % of planned engagements held</h3><div class="muted small">Planned = frequency in the SEP × months in period (community meetings × towns). Green ≥ 90%, amber ≥ 50%, red below.</div><div class="chart tall"><canvas id="chSep"></canvas></div><div class="small muted mt" id="sepAdhoc"></div></section>
+        <section class="card"><h3>Activity by month</h3><div class="chart"><canvas id="chMonthly"></canvas></div>
+          <h3 class="mt">Grievances by category</h3><div class="chart small"><canvas id="chGrv"></canvas></div></section>
+        <section class="card"><h3>Local employment (contractor returns)</h3><div class="chart"><canvas id="chHead"></canvas></div></section>
+        <section class="card"><h3>Local procurement by month</h3><div class="chart"><canvas id="chProc"></canvas></div></section>
+      </div>
+      <section class="card" id="open"><h3>Open items <span class="muted">(${items.length})</span></h3>
+        ${items.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Register</th><th>Reference</th>${scope.length > 1 ? '<th>Project</th>' : ''}<th>Date</th><th>Town</th><th>What it is</th><th>Status</th></tr></thead><tbody>${
+          items.slice(0, 25).map(({ reg, r, overdue, ackLate }) => `<tr class="clickable" data-open="${reg}:${r.id}"><td>${REGISTERS[reg].icon} ${REGISTERS[reg].short}</td><td class="mono">${esc(r.ref)}</td>${scope.length > 1 ? `<td>${esc(project(r.projectId).name)}</td>` : ''}<td>${fmtDate(recDate(reg, r))}</td><td>${esc(r.town || '')}</td><td class="clip">${esc(summaryText(reg, r))}</td><td><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${overdue ? ' <span class="pill st-escalated">Overdue</span>' : ackLate && !r.dateAck ? ' <span class="pill st-escalated">Not acknowledged</span>' : ''}</td></tr>`).join('')
+        }</tbody></table></div>${items.length > 25 ? `<div class="muted small mt">Showing 25 of ${items.length}. Open a register to see all.</div>` : ''}` : '<div class="empty">No open items 🎉</div>'}
+      </section>`;
+  }
+
+  function summaryText(reg, r) {
+    return { engagement: r.sep + ' – ' + (r.outcomes || ''), grievance: r.category + ': ' + r.nature, request: r.requester + ': ' + r.description,
+      employment: r.issue, procurement: r.smme + ' – ' + r.goods + ' (' + money(r.value) + ')', headcount: r.contractor + ': ' + r.local + ' local', smme: r.businessName + ' – ' + r.sector }[reg] || '';
+  }
+
+  function monthsList() {
+    const all = scopeProjects().map(p => p.start).sort();
+    const start = all[0] ? all[0].slice(0, 7) : today().slice(0, 7);
+    const out = []; let d = new Date(start + '-01');
+    const end = today().slice(0, 7);
+    let ps = periodStart().slice(0, 7);
+    while (d.toISOString().slice(0, 7) <= end) { const m = d.toISOString().slice(0, 7); if (m >= ps) out.push(m); d.setMonth(d.getMonth() + 1); }
+    return out;
+  }
+
+  function drawCharts() {
+    bindFilters();
+    $$('[data-proj]').forEach(tr => tr.onclick = () => { state.projectId = tr.dataset.proj; localStorage.setItem('seh_project', state.projectId); route(); });
+    $$('[data-open]').forEach(tr => tr.onclick = () => { const [reg, id] = tr.dataset.open.split(':'); openRecord(reg, id); });
+    if (typeof Chart === 'undefined') { $$('.chart').forEach(c => c.innerHTML = '<div class="empty small">Charts need an internet connection the first time.</div>'); return; }
+    Chart.defaults.font.family = getComputedStyle(document.body).fontFamily; Chart.defaults.color = '#475569';
+    const C = ['#0f766e', '#f59e0b', '#6366f1', '#e11d48', '#0ea5e9', '#84cc16', '#a855f7'];
+    const months = monthsList();
+    const nMonths = Math.max(1, months.length);
+    // SEP actual vs planned
+    const scope = scopeProjects();
+    const sepList = scope[0].sep;
+    const eng = scoped('engagement', { period: true });
+    const actual = sepList.map(s => eng.filter(r => (r.sep || '').startsWith(s.code + ' ')).length);
+    const planned = sepList.map(s => {
+      if (!s.perMonth) return null;
+      return Math.round(scope.reduce((a, p) => {
+        const pm = months.filter(m => m >= p.start.slice(0, 7)).length;
+        const towns = state.town === 'all' ? p.towns.length : 1;
+        return a + s.perMonth * pm * (s.code === 'CPI' ? towns : 1);
+      }, 0));
+    });
+    const label = s => { const t = s.code + ' · ' + s.name.split(/[\/(]/)[0].trim(); return t.length > 34 ? t.slice(0, 33) + '…' : t; };
+    const planIdx = sepList.map((s, i) => i).filter(i => planned[i]);
+    const pct = planIdx.map(i => Math.round(actual[i] / planned[i] * 100));
+    state.charts.push(new Chart($('#chSep'), { type: 'bar', data: { labels: planIdx.map(i => label(sepList[i])),
+      datasets: [{ label: '% of planned', data: pct.map(v => Math.min(v, 150)), backgroundColor: pct.map(v => v >= 90 ? '#15803d' : v >= 50 ? '#f59e0b' : '#e11d48'), borderRadius: 4 }] },
+      options: { indexAxis: 'y', maintainAspectRatio: false, plugins: { legend: { display: false },
+        tooltip: { callbacks: { label: c => { const i = planIdx[c.dataIndex]; return `${actual[i]} held of ${planned[i]} planned (${pct[c.dataIndex]}%) · ${sepList[i].freq}`; } } } },
+        scales: { x: { min: 0, max: 150, ticks: { callback: v => v + '%' }, grid: { color: c => c.tick.value === 100 ? '#0f172a' : '#eef2f7' } }, y: { grid: { display: false }, ticks: { autoSkip: false, font: { size: 11 } } } } } }));
+    const adhoc = sepList.map((s, i) => [s, actual[i]]).filter(([s, n]) => !s.perMonth && n);
+    const ah = $('#sepAdhoc'); if (ah) ah.innerHTML = adhoc.length ? '<b>Held as required:</b> ' + adhoc.map(([s, n]) => `${s.code} ${n}`).join(' · ') : '';
+    // Monthly activity
+    const ml = months.map(m => fmtDate(m));
+    const cnt = (reg) => months.map(m => scoped(reg).filter(r => recDate(reg, r).slice(0, 7) === m).length);
+    state.charts.push(new Chart($('#chMonthly'), { type: 'bar', data: { labels: ml, datasets: [
+      { label: 'Engagements', data: cnt('engagement'), backgroundColor: C[0] }, { label: 'Grievances', data: cnt('grievance'), backgroundColor: C[3] },
+      { label: 'Requests', data: cnt('request'), backgroundColor: C[1] }, { label: 'Employment issues', data: cnt('employment'), backgroundColor: C[2] }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, beginAtZero: true, grid: { color: '#eef2f7' } } } } }));
+    // Grievances by category
+    const g = scoped('grievance', { period: true }); const cats = GRIEVANCE_CATEGORIES.filter(c => g.some(r => r.category === c));
+    state.charts.push(new Chart($('#chGrv'), { type: 'doughnut', data: { labels: cats, datasets: [{ data: cats.map(c => g.filter(r => r.category === c).length), backgroundColor: C }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'right', labels: { boxWidth: 12, font: { size: 11 } } } } } }));
+    // Headcount
+    const hc = scoped('headcount').filter(r => r.status !== 'Pending review');
+    const sumM = f => months.map(m => { const rs = hc.filter(r => r.month === m); return rs.length ? rs.reduce((a, r) => a + (+r[f] || 0), 0) : null; });
+    state.charts.push(new Chart($('#chHead'), { type: 'line', data: { labels: ml, datasets: [
+      { label: 'Local workers', data: sumM('local'), borderColor: C[0], backgroundColor: 'rgba(15,118,110,.12)', fill: true, tension: .3 },
+      { label: 'Women', data: sumM('women'), borderColor: C[6], tension: .3 }, { label: 'Youth', data: sumM('youth'), borderColor: C[1], tension: .3 },
+      { label: 'Non-local', data: sumM('nonLocal'), borderColor: '#94a3b8', borderDash: [4, 4], tension: .3 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } }, scales: { y: { beginAtZero: true, grid: { color: '#eef2f7' } }, x: { grid: { display: false } } } } }));
+    // Procurement
+    const pr = scoped('procurement');
+    state.charts.push(new Chart($('#chProc'), { type: 'bar', data: { labels: ml, datasets: [{ label: 'Local procurement (R)', data: months.map(m => pr.filter(r => r.month === m).reduce((a, r) => a + (+r.value || 0), 0)), backgroundColor: C[4], borderRadius: 4 }] },
+      options: { maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => money(c.raw) } } }, scales: { y: { beginAtZero: true, ticks: { callback: v => 'R' + (v >= 1e6 ? (v / 1e6) + 'm' : (v / 1e3) + 'k') }, grid: { color: '#eef2f7' } }, x: { grid: { display: false } } } } }));
+  }
+
+  function bindFilters() {
+    const t = $('#fTown'); if (t) t.onchange = e => { state.town = e.target.value; route(); };
+    const p = $('#fPeriod'); if (p) p.onchange = e => { state.period = e.target.value; route(); };
+  }
+
+  // ---------- Registers ----------
+  function regColumns(reg) {
+    const scope = scopeProjects();
+    const cols = [{ key: 'ref', label: 'Reference', mono: true }];
+    if (scope.length > 1) cols.push({ key: '_project', label: 'Project' });
+    REGISTERS[reg].fields.filter(f => f.table).forEach(f => cols.push(f));
+    if (reg === 'grievance') { cols.push({ key: '_ack', label: 'Days to acknowledge', num: true }); cols.push({ key: '_open', label: 'Days open', num: true }); }
+    cols.push({ key: 'status', label: 'Status' }); cols.push({ key: 'source', label: 'Captured by' });
+    return cols;
+  }
+  function cellValue(reg, r, c, forExport) {
+    const redact = state.role === 'client' && c.sensitive;
+    if (redact) return forExport ? '[restricted]' : '<span class="muted">restricted</span>';
+    if (c.key === '_project') return project(r.projectId).name;
+    if (c.key === '_ack') { const m = grvMetrics(r); return m.ackDays == null ? '' : m.ackDays; }
+    if (c.key === '_open') { const m = grvMetrics(r); return m.openDays == null ? '' : m.openDays; }
+    let v = r[c.key];
+    if (v == null) return '';
+    if (forExport) return c.type === 'number' ? Number(v) : v;
+    if (c.type === 'date' || c.type === 'month') return fmtDate(v);
+    if (c.key === 'value' || c.key === 'amount' || c.key === 'localSpend') return money(v);
+    return esc(v);
+  }
+
+  function filteredRegister(reg) {
+    let rows = scoped(reg);
+    if (state.statusFilter === 'open') rows = rows.filter(r => !isClosed(r));
+    else if (state.statusFilter !== 'all') rows = rows.filter(r => r.status === state.statusFilter);
+    if (state.search) { const q = state.search.toLowerCase(); rows = rows.filter(r => JSON.stringify(r).toLowerCase().includes(q)); }
+    return rows.sort((a, b) => recDate(reg, b).localeCompare(recDate(reg, a)));
+  }
+
+  function registers(reg) {
+    if (!REGISTERS[reg]) reg = 'engagement';
+    const def = REGISTERS[reg];
+    const tabs = REGISTER_ORDER.map(k => `<a href="#/registers/${k}" class="tab ${k === reg ? 'active' : ''}">${REGISTERS[k].icon} ${REGISTERS[k].short} <span class="count">${scoped(k).length}</span></a>`).join('');
+    const rows = filteredRegister(reg);
+    const cols = regColumns(reg);
+    const stOpts = ['all', 'open', ...statusesFor(reg)].map(s => `<option value="${s}" ${s === state.statusFilter ? 'selected' : ''}>${s === 'all' ? 'All statuses' : s === 'open' ? 'Open items only' : s}</option>`).join('');
+    const canAdd = state.role !== 'client';
+    return `
+      <div class="page-head"><div><h1>Registers</h1><div class="muted">${esc(def.blurb)}</div></div>
+        <div class="actions">
+          ${canAdd ? `<a class="btn primary" href="#/capture/${reg}">+ New ${esc(def.short.replace(/s$/, '').toLowerCase())}</a>` : ''}
+          <div class="dropdown"><button class="btn" id="dlBtn">⬇ Download</button>
+            <div class="menu" id="dlMenu">
+              <button data-dl="xlsx">This register – Excel</button>
+              <button data-dl="csv">This register – CSV</button>
+              <button data-dl="pdf">This register – PDF / print</button>
+              <button data-dl="all">All registers – Excel workbook</button>
+            </div></div>
+        </div></div>
+      <div class="tabs">${tabs}</div>
+      <div class="filters">
+        <input type="search" id="fSearch" placeholder="Search ${esc(def.short.toLowerCase())}…" value="${esc(state.search)}">
+        <label class="ctl"><span>Status</span><select id="fStatus">${stOpts}</select></label>
+        <label class="ctl"><span>Town</span><select id="fTown"><option value="all">All towns</option>${townsInScope().map(t => `<option ${t === state.town ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>
+        <span class="muted small">${rows.length} record${rows.length === 1 ? '' : 's'}${state.role === 'client' ? ' · personal details restricted' : ''}</span>
+      </div>
+      <section class="card flush"><div class="table-wrap"><table class="tbl reg"><thead><tr>${cols.map(c => `<th class="${c.num || c.type === 'number' ? 'num' : ''}">${esc(c.label)}</th>`).join('')}</tr></thead><tbody>
+        ${rows.map(r => { const m = reg === 'grievance' ? grvMetrics(r) : {};
+          return `<tr class="clickable" data-open="${reg}:${r.id}">${cols.map(c => {
+            if (c.key === 'status') return `<td><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${m.overdue ? ' <span class="pill st-escalated">Overdue</span>' : ''}</td>`;
+            const cls = [c.mono ? 'mono' : '', c.num || c.type === 'number' ? 'num' : '', c.type === 'textarea' ? 'clip' : '', (c.key === '_ack' && m.ackLate) || (c.key === '_open' && m.overdue) ? 'bad' : ''].join(' ');
+            return `<td class="${cls}">${cellValue(reg, r, c)}</td>`; }).join('')}</tr>`; }).join('') || `<tr><td colspan="${cols.length}" class="empty">No records match.</td></tr>`}
+      </tbody></table></div></section>`;
+  }
+
+  function bindRegisters(reg) {
+    bindFilters();
+    const s = $('#fSearch'); let tm;
+    s.oninput = e => { clearTimeout(tm); tm = setTimeout(() => { state.search = e.target.value; route(); const n = $('#fSearch'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); }, 300); };
+    $('#fStatus').onchange = e => { state.statusFilter = e.target.value; route(); };
+    $$('[data-open]').forEach(tr => tr.onclick = () => { const [rg, id] = tr.dataset.open.split(':'); openRecord(rg, id); });
+    $('#dlBtn').onclick = e => { e.stopPropagation(); $('#dlMenu').classList.toggle('open'); };
+    $$('[data-dl]').forEach(b => b.onclick = () => { $('#dlMenu').classList.remove('open'); download(reg, b.dataset.dl); });
+  }
+
+  // ---------- Downloads ----------
+  function exportRows(reg) {
+    const cols = regColumns(reg);
+    const rows = reg === state._exportAllReg ? scoped(reg) : filteredRegister(reg);
+    return rows.map(r => { const o = {}; cols.forEach(c => { o[c.label] = cellValue(reg, r, c, true); }); return o; });
+  }
+  function fileStem() {
+    const sc = scopeProjects(); const base = state.projectId === 'all' ? 'All-projects' : sc[0].name.replace(/\s+/g, '-');
+    return base + '_' + today();
+  }
+  function download(reg, kind) {
+    const def = REGISTERS[reg];
+    if (kind === 'pdf') return printRegister(reg);
+    if (typeof XLSX === 'undefined' && kind !== 'csv') { toast('Excel export needs an internet connection the first time. Try CSV.', 'warn'); return; }
+    if (kind === 'csv') {
+      const rows = exportRows(reg); if (!rows.length) return toast('Nothing to download', 'warn');
+      const head = Object.keys(rows[0]);
+      const csv = [head, ...rows.map(r => head.map(h => r[h]))].map(line => line.map(v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"').join(',')).join('\r\n');
+      return saveBlob(new Blob(['﻿' + csv], { type: 'text/csv' }), `${def.short}_${fileStem()}.csv`);
+    }
+    const wb = XLSX.utils.book_new();
+    const addSheet = (rg, rows) => { const ws = XLSX.utils.json_to_sheet(rows.length ? rows : [{ Note: 'No records' }]);
+      ws['!cols'] = Object.keys(rows[0] || { Note: 1 }).map(k => ({ wch: Math.min(60, Math.max(10, k.length + 2, ...rows.slice(0, 50).map(r => String(r[k] || '').length * 0.8))) }));
+      XLSX.utils.book_append_sheet(wb, ws, REGISTERS[rg].short.slice(0, 31)); };
+    if (kind === 'all') {
+      const sc = scopeProjects();
+      const summary = [{ Item: 'Hub', Value: 'Stakeholder Engagement Hub (prototype)' }, { Item: 'Scope', Value: sc.map(p => p.name + ' (' + client(p.clientId).short + ')').join('; ') },
+        { Item: 'Town filter', Value: state.town === 'all' ? 'All towns' : state.town }, { Item: 'Exported', Value: new Date().toLocaleString('en-ZA') }, { Item: 'Exported by', Value: ROLES[state.role].short }, { Item: '', Value: '' }];
+      REGISTER_ORDER.forEach(rg => { const rows = scoped(rg); summary.push({ Item: REGISTERS[rg].label, Value: `${rows.length} records, ${rows.filter(r => !isClosed(r)).length} open` }); });
+      const ws = XLSX.utils.json_to_sheet(summary); ws['!cols'] = [{ wch: 30 }, { wch: 70 }]; XLSX.utils.book_append_sheet(wb, ws, 'Summary');
+      REGISTER_ORDER.forEach(rg => { state._exportAllReg = rg; addSheet(rg, exportRows(rg)); }); state._exportAllReg = null;
+      XLSX.writeFile(wb, `Stakeholder-Registers_${fileStem()}.xlsx`);
+    } else { addSheet(reg, exportRows(reg)); XLSX.writeFile(wb, `${def.short}_${fileStem()}.xlsx`); }
+    toast('Download started');
+  }
+  function saveBlob(blob, name) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500); }
+  function printRegister(reg) {
+    const rows = exportRows(reg); const def = REGISTERS[reg]; const sc = scopeProjects();
+    const head = rows.length ? Object.keys(rows[0]) : [];
+    const brand = state.projectId === 'all' ? 'All projects' : `${sc[0].name} · ${client(sc[0].clientId).name}`;
+    const html = `<div class="print-head"><h2>${esc(def.label)} register</h2><div>${esc(brand)} · ${state.town === 'all' ? 'All towns' : esc(state.town)} · printed ${new Date().toLocaleDateString('en-ZA')}</div></div>
+      <table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${head.map(h => `<td>${esc(r[h])}</td>`).join('')}</tr>`).join('')}</tbody></table>`;
+    let p = $('#printArea'); if (!p) { p = document.createElement('div'); p.id = 'printArea'; document.body.appendChild(p); }
+    p.innerHTML = html; window.print();
+  }
+
+  // ---------- Record modal ----------
+  function openRecord(reg, id) {
+    const r = db.records[reg].find(x => x.id === id); if (!r) return;
+    const def = REGISTERS[reg]; const p = project(r.projectId);
+    const ro = state.role === 'client';
+    const m = reg === 'grievance' ? grvMetrics(r) : null;
+    const fields = def.fields.map(f => {
+      if (ro && f.sensitive) return `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v muted">restricted</div></div>`;
+      if (f.type === 'photo') return r[f.key] ? `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v"><img class="evidence" src="${r[f.key]}" alt="evidence"></div></div>` : '';
+      if (ro) return `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v">${cellValue(reg, r, f) || '<span class="muted">–</span>'}</div></div>`;
+      return fieldInput(f, p, r[f.key], 'm_');
+    }).join('');
+    const modal = document.createElement('div'); modal.className = 'modal-bg';
+    modal.innerHTML = `<div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head"><div><div class="muted small">${def.icon} ${esc(def.label)} · ${esc(p.name)}</div><h2 class="mono">${esc(r.ref)}</h2></div><button class="x" aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <div class="meta">Captured by <b>${esc(r.source)}</b> on ${fmtDate(r.createdAt)}${r.gps ? ` · 📍 <a target="_blank" rel="noopener" href="https://maps.google.com/?q=${r.gps}">location</a>` : ''}</div>
+        ${m ? `<div class="sla ${m.overdue ? 'bad' : ''}">Acknowledged: ${m.ackDays == null ? '<b>not yet</b>' : m.ackDays + ' days'} (target ${p.ackDays}) · Open for ${m.openDays} days (target ${p.resolveDays})${m.overdue ? ' · <b>OVERDUE</b>' : ''}</div>` : ''}
+        <form id="mForm" class="form">
+          ${ro ? `<div class="kv"><div class="k">Status</div><div class="v"><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span></div></div>` :
+          `<label class="field"><span>Status</span><select name="status">${statusesFor(reg).map(s => `<option ${s === r.status ? 'selected' : ''}>${s}</option>`).join('')}</select></label>`}
+          ${fields}
+        </form>
+      </div>
+      <div class="modal-foot">${ro ? '<button class="btn x">Close</button>' : '<button class="btn x">Cancel</button><button class="btn primary" id="mSave">Save changes</button>'}</div></div>`;
+    document.body.appendChild(modal);
+    const close = () => modal.remove();
+    $$('.x', modal).forEach(b => b.onclick = close); modal.onclick = e => { if (e.target === modal) close(); };
+    bindPhotoInputs(modal);
+    const sv = $('#mSave', modal);
+    if (sv) sv.onclick = () => {
+      const data = readForm($('#mForm', modal), def, 'm_');
+      if (data._invalid) return toast('Please complete: ' + data._invalid, 'warn');
+      Object.assign(r, data.values); r.status = $('[name=status]', modal).value;
+      if (reg === 'grievance' && r.status === 'Closed' && !r.dateResolved) r.dateResolved = today();
+      if (reg === 'grievance' && r.status !== 'Pending review' && !r.dateAck) r.dateAck = today();
+      if (reg === 'request' && r.status === 'Closed' && !r.dateClosed) r.dateClosed = today();
+      save(); close(); toast('Saved ' + r.ref); route();
+    };
+  }
+
+  // ---------- Forms ----------
+  function fieldInput(f, p, value, prefix = '', publicMode = false) {
+    const name = prefix + f.key; const req = f.required ? 'required' : '';
+    const label = (publicMode && f.publicLabel) || f.label;
+    const lab = `<span>${esc(label)}${f.required ? ' <b class="req">*</b>' : ''}</span>${f.hint ? `<small>${esc(f.hint)}</small>` : ''}`;
+    const v = value == null ? (f.auto === 'today' ? today() : '') : value;
+    if (f.type === 'select') {
+      const opts = typeof f.options === 'function' ? f.options(p, db) : f.options;
+      return `<label class="field">${lab}<select name="${name}" ${req}><option value="">Choose…</option>${opts.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></label>`;
+    }
+    if (f.type === 'textarea') return `<label class="field wide">${lab}<textarea name="${name}" rows="3" ${req}>${esc(v)}</textarea></label>`;
+    if (f.type === 'yesno') return `<div class="field"><span>${esc(label)}</span><div class="seg">${['Yes', 'No'].map(o => `<label><input type="radio" name="${name}" value="${o}" ${o === v ? 'checked' : ''}><span>${o}</span></label>`).join('')}</div></div>`;
+    if (f.type === 'photo') return `<div class="field wide photo-field"><span>${esc(label)}</span><label class="photo-btn">📷 Take or choose photo<input type="file" accept="image/*" capture="environment" data-photo="${name}" hidden></label><input type="hidden" name="${name}" value="${esc(v)}"><img class="evidence ${v ? '' : 'hidden'}" data-preview="${name}" src="${esc(v)}" alt=""></div>`;
+    const type = { date: 'date', month: 'month', number: 'number' }[f.type] || (f.key === 'phone' ? 'tel' : 'text');
+    return `<label class="field">${lab}<input type="${type}" name="${name}" value="${esc(v)}" ${type === 'number' ? 'min="0" inputmode="numeric"' : ''} ${req}></label>`;
+  }
+  function readForm(form, def, prefix = '', publicMode = false) {
+    const values = {}; const missing = [];
+    def.fields.forEach(f => {
+      if (publicMode && !f.public) return;
+      const els = $$(`[name="${prefix + f.key}"]`, form); if (!els.length) return;
+      let v = f.type === 'yesno' ? (els.find(e => e.checked) || {}).value || '' : els[0].value.trim();
+      if (f.type === 'number' && v !== '') v = Number(v);
+      if (f.required && (v === '' || v == null)) missing.push(f.label);
+      values[f.key] = v;
+    });
+    return { values, _invalid: missing.join(', ') };
+  }
+  function bindPhotoInputs(root) {
+    $$('[data-photo]', root).forEach(inp => inp.onchange = () => {
+      const file = inp.files[0]; if (!file) return;
+      const img = new Image(); const url = URL.createObjectURL(file);
+      img.onload = () => { const max = 640; const s = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = img.width * s; c.height = img.height * s; c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        const data = c.toDataURL('image/jpeg', 0.6); const name = inp.dataset.photo;
+        $(`[name="${name}"]`, root).value = data; const pv = $(`[data-preview="${name}"]`, root); pv.src = data; pv.classList.remove('hidden'); URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+  }
+  function newRef(p, reg, townName) {
+    const t = p.towns.find(x => x.name === townName) || p.towns[0];
+    db.counters = db.counters || {};
+    const k = p.id + reg;
+    const existing = db.records[reg].filter(r => r.projectId === p.id).length;
+    db.counters[k] = Math.max(db.counters[k] || 0, existing) + 1;
+    return `${p.code}-${REGISTERS[reg].code}-${t.code}-${String(db.counters[k]).padStart(3, '0')}`;
+  }
+
+  // ---------- Capture ----------
+  function capture(reg) {
+    if (!reg || !REGISTERS[reg]) {
+      const tiles = (state.role === 'clo' ? ['engagement', 'grievance', 'request', 'employment', 'procurement', 'smme'] : REGISTER_ORDER)
+        .map(k => `<a class="tile" href="#/capture/${k}"><div class="tile-ic">${REGISTERS[k].icon}</div><div><b>${k === 'smme' ? 'Register an SMME' : k === 'headcount' ? 'Contractor monthly return' : 'Log ' + REGISTERS[k].short.replace(/s$/, '').toLowerCase()}</b><div class="muted small">${esc(REGISTERS[k].blurb)}</div></div></a>`).join('');
+      return `<div class="page-head"><div><h1>Capture</h1><div class="muted">Quick forms for the field. They work offline and save on this phone.</div></div></div><div class="tiles">${tiles}</div>
+        <section class="card"><h3>Stakeholder self-service links</h3><div class="muted small">Share these links or QR codes so micro-entrepreneurs and community members can submit from their own phones.</div>
+        <div class="links">${visibleProjects().map(p => `<div class="linkrow"><b>${esc(p.name)}</b><a href="#/s/${p.code}">Open stakeholder form →</a></div>`).join('')}</div></section>`;
+    }
+    const def = REGISTERS[reg]; const vis = visibleProjects();
+    const sel = state.projectId !== 'all' ? state.projectId : vis[0].id; const p = project(sel);
+    return `<div class="page-head"><div><a href="#/capture" class="back">← Capture</a><h1>${def.icon} ${esc(def.label)}</h1><div class="muted">${esc(def.blurb)}</div></div></div>
+      <section class="card form-card">
+        <form id="capForm" class="form" novalidate>
+          <label class="field"><span>Project <b class="req">*</b></span><select id="capProj">${vis.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)} · ${esc(client(x.clientId).short)}</option>`).join('')}</select></label>
+          <div id="capFields" class="form">${def.fields.map(f => fieldInput(f, p)).join('')}</div>
+          <div class="field wide"><span>Location</span><button type="button" class="btn" id="gpsBtn">📍 Add my GPS location</button><input type="hidden" name="gps"><small id="gpsTxt"></small></div>
+          <div class="form-actions wide"><a class="btn" href="#/capture">Cancel</a><button class="btn primary big" type="submit">Save record</button></div>
+        </form>
+      </section>`;
+  }
+  function bindCapture(reg) {
+    if (!reg || !REGISTERS[reg]) return;
+    const def = REGISTERS[reg]; const form = $('#capForm');
+    bindPhotoInputs(form);
+    $('#capProj').onchange = e => { const p = project(e.target.value); $('#capFields').innerHTML = def.fields.map(f => fieldInput(f, p)).join(''); bindPhotoInputs(form); };
+    $('#gpsBtn').onclick = () => {
+      if (!navigator.geolocation) return toast('GPS not available on this device', 'warn');
+      $('#gpsTxt').textContent = 'Getting location…';
+      navigator.geolocation.getCurrentPosition(pos => { const v = pos.coords.latitude.toFixed(5) + ',' + pos.coords.longitude.toFixed(5); $('[name=gps]', form).value = v; $('#gpsTxt').textContent = '📍 ' + v; },
+        () => { $('#gpsTxt').textContent = 'Could not get location (permission denied or no signal).'; }, { timeout: 10000 });
+    };
+    form.onsubmit = e => {
+      e.preventDefault();
+      const data = readForm(form, def); if (data._invalid) return toast('Please complete: ' + data._invalid, 'warn');
+      const p = project($('#capProj').value);
+      const rec = { id: 'r' + Date.now() + rand(1000), projectId: p.id, ref: newRef(p, reg, data.values.town), source: state.role === 'admin' ? 'SEM' : 'CLO',
+        createdAt: today(), ...data.values, gps: $('[name=gps]', form).value, status: reg === 'smme' ? 'Verified' : reg === 'headcount' ? 'Closed' : (reg === 'engagement' ? 'Closed' : 'Open') };
+      if (reg === 'grievance') { rec.dateAck = rec.dateAck || today(); rec.lodged = rec.lodged || 'CLO in person'; }
+      db.records[reg].push(rec); save();
+      showDone(rec.ref, def, () => { location.hash = '#/registers/' + reg; }, () => { route(); });
+    };
+  }
+  function showDone(ref, def, onView, onAnother) {
+    const m = document.createElement('div'); m.className = 'modal-bg';
+    m.innerHTML = `<div class="modal small"><div class="modal-body center"><div class="done-ic">✅</div><h2>Saved</h2><div class="muted">${navigator.onLine ? 'Record saved.' : 'Saved on this phone. It will sync when you are back online.'}</div><div class="ref-big mono">${esc(ref)}</div></div>
+      <div class="modal-foot"><button class="btn" id="dAnother">Capture another</button><button class="btn primary" id="dView">View register</button></div></div>`;
+    document.body.appendChild(m);
+    $('#dAnother', m).onclick = () => { m.remove(); onAnother(); }; $('#dView', m).onclick = () => { m.remove(); onView(); };
+  }
+
+  // ---------- Stakeholder portal (public, low-data) ----------
+  function portal(code, reg) {
+    const p = db.projects.find(x => x.code === (code || '').toUpperCase());
+    const back = state.role === 'public' ? `<div class="portal-switch">Prototype: <a href="#" id="leavePortal">switch back to Lizelle's view</a></div>` : `<div class="portal-switch">Prototype preview of the public form · <a href="#/capture">back to the hub</a></div>`;
+    if (!p) return `${back}<div class="portal"><h1>Link not recognised</h1><p>Please check the link or QR code.</p></div>`;
+    const cl = client(p.clientId);
+    const head = `<div class="portal-head"><div class="logo">SE</div><div><b>${esc(p.name)}</b><div class="small">Community & business desk · ${esc(cl.short)}</div></div></div>`;
+    if (reg === 'check') return `${back}<div class="portal">${head}<a href="#/s/${p.code}" class="back">← Back</a><h1>Check my reference</h1><form id="chkForm" class="form"><label class="field wide"><span>Reference number</span><input name="ref" placeholder="e.g. ${p.code}-G-DV-012" required></label><button class="btn primary big wide">Check</button></form><div id="chkOut"></div></div>`;
+    if (!reg || !REGISTERS[reg] || !REGISTERS[reg].public) {
+      return `${back}<div class="portal">${head}
+        <h1>Dumela! How can we help?</h1><p class="muted">This form is free to use and works on any phone.</p>
+        <div class="big-choices">
+          <a href="#/s/${p.code}/smme" class="choice">🏪<span><b>Register my business</b><small>Get on the local supplier list</small></span></a>
+          <a href="#/s/${p.code}/grievance" class="choice">⚠️<span><b>Report a problem</b><small>Complaints and concerns – you can stay anonymous</small></span></a>
+          <a href="#/s/${p.code}/request" class="choice">🎁<span><b>Request support</b><small>Funding, donations or sponsorship</small></span></a>
+          <a href="#/s/${p.code}/check" class="choice light">🔎<span><b>Check my reference</b><small>See the status of something you sent</small></span></a>
+        </div>
+        <p class="small muted">Your details are only used by the project's stakeholder team to respond to you (POPIA).</p></div>`;
+    }
+    const def = REGISTERS[reg];
+    return `${back}<div class="portal">${head}<a href="#/s/${p.code}" class="back">← Back</a><h1>${esc(def.publicTitle)}</h1>
+      <form id="pubForm" class="form" novalidate>${def.fields.filter(f => f.public).map(f => fieldInput(f, p, null, '', true)).join('')}
+      <label class="check wide"><input type="checkbox" id="consent" required> I agree that the project team may use these details to respond to me.</label>
+      <button class="btn primary big wide" type="submit">Send</button></form></div>`;
+  }
+  function bindPortal(code, reg) {
+    const lp = $('#leavePortal'); if (lp) lp.onclick = e => { e.preventDefault(); state.role = 'admin'; localStorage.setItem('seh_role', 'admin'); location.hash = '#/dashboard'; };
+    const p = db.projects.find(x => x.code === (code || '').toUpperCase()); if (!p) return;
+    const chk = $('#chkForm');
+    if (chk) chk.onsubmit = e => { e.preventDefault(); const ref = chk.ref.value.trim().toUpperCase();
+      let hit = null; REGISTER_ORDER.forEach(rg => { const r = db.records[rg].find(x => (x.ref || '').toUpperCase() === ref); if (r) hit = { rg, r }; });
+      $('#chkOut').innerHTML = hit ? `<div class="card"><b class="mono">${esc(hit.r.ref)}</b><div>${esc(REGISTERS[hit.rg].label)}</div><div class="mt">Status: <span class="pill ${statusClass(hit.r.status)}">${esc(hit.r.status === 'Pending review' ? 'Received – being reviewed' : hit.r.status)}</span></div></div>` : '<div class="card">We could not find that reference. Please check the number.</div>'; };
+    const form = $('#pubForm'); if (!form) return;
+    const def = REGISTERS[reg]; bindPhotoInputs(form);
+    form.onsubmit = e => {
+      e.preventDefault();
+      if (!$('#consent').checked) return toast('Please tick the consent box', 'warn');
+      const data = readForm(form, def, '', true); if (data._invalid) return toast('Please complete: ' + data._invalid, 'warn');
+      const rec = { id: 'r' + Date.now() + rand(1000), projectId: p.id, ref: newRef(p, reg, data.values.town), source: 'Stakeholder', createdAt: today(), ...data.values, status: 'Pending review' };
+      if (reg === 'grievance') { rec.dateReported = today(); rec.lodged = 'Stakeholder form (phone)'; }
+      if (reg === 'request') rec.dateReceived = today();
+      db.records[reg].push(rec); save();
+      $('.portal').innerHTML = `<div class="portal-head"><div class="logo">SE</div><div><b>${esc(p.name)}</b></div></div><div class="center"><div class="done-ic">✅</div><h1>Thank you – we received it</h1>
+        <p>Please keep your reference number. Our community liaison officer will contact you.</p><div class="ref-big mono">${esc(rec.ref)}</div>
+        <a class="btn big" href="#/s/${p.code}">Back to start</a></div>`;
+    };
+  }
+
+  // ---------- Review queue ----------
+  function review() {
+    const ids = scopeProjects().map(p => p.id);
+    const items = REGISTER_ORDER.flatMap(reg => db.records[reg].filter(r => r.status === 'Pending review' && ids.includes(r.projectId)).map(r => ({ reg, r })));
+    return `<div class="page-head"><div><h1>Review queue</h1><div class="muted">Submissions from stakeholders and contractors. Approve to add them to the register.</div></div></div>
+      ${items.length ? items.map(({ reg, r }) => `<section class="card review-item">
+        <div class="ri-head"><span>${REGISTERS[reg].icon} <b>${esc(REGISTERS[reg].label)}</b> · ${esc(project(r.projectId).name)}</span><span class="mono">${esc(r.ref)}</span></div>
+        <div class="ri-body">${REGISTERS[reg].fields.filter(f => r[f.key] && f.type !== 'photo').map(f => `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v">${esc(f.type === 'date' ? fmtDate(r[f.key]) : r[f.key])}</div></div>`).join('')}
+          ${REGISTERS[reg].fields.filter(f => f.type === 'photo' && r[f.key]).map(f => `<img class="evidence" src="${r[f.key]}" alt="">`).join('')}</div>
+        <div class="ri-foot"><span class="muted small">Received ${fmtDate(r.createdAt)} via ${esc(r.source)}</span><div><button class="btn" data-rej="${reg}:${r.id}">Reject</button><button class="btn" data-edit="${reg}:${r.id}">Open</button><button class="btn primary" data-ok="${reg}:${r.id}">${reg === 'smme' ? 'Verify' : 'Approve'}</button></div></div>
+      </section>`).join('') : '<section class="card"><div class="empty">Nothing waiting for review. Try submitting from a stakeholder link (Capture → Open stakeholder form).</div></section>'}`;
+  }
+  function bindReview() {
+    const get = s => { const [reg, id] = s.split(':'); return { reg, r: db.records[reg].find(x => x.id === id) }; };
+    $$('[data-ok]').forEach(b => b.onclick = () => { const { reg, r } = get(b.dataset.ok); r.status = reg === 'smme' ? 'Verified' : reg === 'headcount' ? 'Closed' : 'Open';
+      if (reg === 'grievance') r.dateAck = today(); save(); toast(r.ref + ' approved'); route(); });
+    $$('[data-rej]').forEach(b => b.onclick = () => { const { reg, r } = get(b.dataset.rej); const why = prompt('Reason for rejecting (kept on the record):', 'Duplicate / not related to the project'); if (why == null) return;
+      r.status = reg === 'smme' ? 'Inactive' : 'Closed'; r.rejectReason = why; save(); toast(r.ref + ' rejected'); route(); });
+    $$('[data-edit]').forEach(b => b.onclick = () => { const [reg, id] = b.dataset.edit.split(':'); openRecord(reg, id); });
+  }
+
+  // ---------- Setup ----------
+  function setup() {
+    return `<div class="page-head"><div><h1>Setup</h1><div class="muted">Clients, projects and the lists behind every form. Each project has its own settings.</div></div>
+      <div class="actions"><button class="btn" id="addClient">+ Client</button><button class="btn primary" id="addProject">+ Project</button></div></div>
+      ${db.clients.map(c => `<section class="card"><div class="client-head"><span class="dot" style="background:${esc(c.colour)}"></span><h3>${esc(c.name)}</h3><span class="muted small">${db.projects.filter(p => p.clientId === c.id).length} project(s)</span></div>
+        <div class="proj-grid">${db.projects.filter(p => p.clientId === c.id).map(p => projectCard(p)).join('') || '<div class="empty small">No projects yet</div>'}</div></section>`).join('')}
+      <section class="card"><h3>Data</h3><div class="muted small">In the real system data is stored in a secure online database. In this prototype you can back up or restore this browser's data.</div>
+        <div class="actions mt"><button class="btn" id="bkp">⬇ Backup (JSON)</button><label class="btn">⬆ Restore<input type="file" id="rst" accept=".json" hidden></label><button class="btn danger" id="rstDemo">Reset demo data</button></div></section>`;
+  }
+  function projectCard(p) {
+    const link = location.href.split('#')[0] + '#/s/' + p.code;
+    return `<div class="proj-card"><div class="pc-head"><div><b>${esc(p.name)}</b> <span class="mono muted">${esc(p.code)}</span></div><button class="btn sm" data-editp="${p.id}">Edit lists</button></div>
+      <div class="small"><b>Towns:</b> ${p.towns.map(t => esc(t.name) + ' (' + esc(t.code) + ')').join(', ')}</div>
+      <div class="small"><b>Contractors:</b> ${p.contractors.length} · <b>SEP categories:</b> ${p.sep.length} · <b>Grievance targets:</b> acknowledge ${p.ackDays}d, resolve ${p.resolveDays}d</div>
+      <div class="qr-row"><div class="qr" data-qr="${esc(link)}"></div><div class="small"><b>Stakeholder form link</b><div class="mono link-txt">${esc(link)}</div><button class="btn sm" data-copy="${esc(link)}">Copy link</button> <a class="btn sm" href="#/s/${p.code}">Preview</a></div></div></div>`;
+  }
+  function bindSetup() {
+    $$('[data-qr]').forEach(el => { if (typeof QRCode !== 'undefined') new QRCode(el, { text: el.dataset.qr, width: 96, height: 96, correctLevel: QRCode.CorrectLevel.M }); else el.innerHTML = '<div class="small muted">QR needs internet</div>'; });
+    $$('[data-copy]').forEach(b => b.onclick = () => { (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(() => toast('Link copied'), () => prompt('Copy this link:', b.dataset.copy)); });
+    $$('[data-editp]').forEach(b => b.onclick = () => editProject(project(b.dataset.editp)));
+    $('#addClient').onclick = () => { const name = prompt('Client company name:'); if (!name) return; db.clients.push({ id: 'c' + Date.now(), name, short: name.split(' ').slice(0, 2).join(' '), colour: ['#0f766e', '#7c3aed', '#ea580c', '#0284c7'][db.clients.length % 4] }); save(); route(); };
+    $('#addProject').onclick = () => editProject(null);
+    $('#bkp').onclick = () => saveBlob(new Blob([JSON.stringify(db, null, 1)], { type: 'application/json' }), 'stakeholder-hub-backup_' + today() + '.json');
+    $('#rst').onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const d = JSON.parse(t); if (!d.projects || !d.records) throw 0; db = d; save(); toast('Data restored'); route(); } catch (x) { toast('Not a valid backup file', 'warn'); } }); };
+    $('#rstDemo').onclick = () => { if (confirm('Reset all demo data on this device?')) { resetDemo(); toast('Demo data reset'); route(); } };
+  }
+  function editProject(p) {
+    const isNew = !p; const tpl = p || db.projects[0];
+    const m = document.createElement('div'); m.className = 'modal-bg';
+    m.innerHTML = `<div class="modal"><div class="modal-head"><h2>${isNew ? 'New project' : 'Edit ' + esc(p.name)}</h2><button class="x">✕</button></div>
+      <div class="modal-body"><form id="pForm" class="form">
+        ${isNew ? `<div class="note wide">Lists are copied from an existing project so you only change what is different.</div>
+          <label class="field"><span>Copy lists from</span><select name="tpl">${db.projects.map(x => `<option value="${x.id}">${esc(x.name)}</option>`).join('')}</select></label>` : ''}
+        <label class="field"><span>Client</span><select name="clientId">${db.clients.map(c => `<option value="${c.id}" ${tpl && c.id === (p || {}).clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+        <label class="field"><span>Project name</span><input name="name" value="${isNew ? '' : esc(p.name)}" required></label>
+        <label class="field"><span>Reference code (3 letters)</span><input name="code" maxlength="4" value="${isNew ? '' : esc(p.code)}" required></label>
+        <label class="field"><span>Start date</span><input type="date" name="start" value="${isNew ? today() : esc(p.start)}"></label>
+        <label class="field"><span>Acknowledge grievances within (days)</span><input type="number" name="ackDays" value="${tpl.ackDays}"></label>
+        <label class="field"><span>Resolve grievances within (days)</span><input type="number" name="resolveDays" value="${tpl.resolveDays}"></label>
+        <label class="field wide"><span>Towns – one per line as <i>Name : CODE</i></span><textarea name="towns" rows="3">${esc(tpl.towns.map(t => t.name + ' : ' + t.code).join('\n'))}</textarea></label>
+        <label class="field wide"><span>Contractors – one per line</span><textarea name="contractors" rows="4">${esc(tpl.contractors.join('\n'))}</textarea></label>
+        <label class="field wide"><span>SEP categories – one per line as <i>CODE | Name | Frequency | planned per month</i></span><textarea name="sep" rows="8" class="mono small">${esc(tpl.sep.map(s => [s.code, s.name, s.freq, s.perMonth].join(' | ')).join('\n'))}</textarea></label>
+      </form></div><div class="modal-foot"><button class="btn x">Cancel</button><button class="btn primary" id="pSave">${isNew ? 'Create project' : 'Save'}</button></div></div>`;
+    document.body.appendChild(m);
+    $$('.x', m).forEach(b => b.onclick = () => m.remove());
+    const f = $('#pForm', m);
+    if (isNew) f.tpl.onchange = () => { const t = project(f.tpl.value); f.towns.value = t.towns.map(x => x.name + ' : ' + x.code).join('\n'); f.contractors.value = t.contractors.join('\n');
+      f.sep.value = t.sep.map(s => [s.code, s.name, s.freq, s.perMonth].join(' | ')).join('\n'); f.ackDays.value = t.ackDays; f.resolveDays.value = t.resolveDays; };
+    $('#pSave', m).onclick = () => {
+      if (!f.name.value.trim() || !f.code.value.trim()) return toast('Name and code are required', 'warn');
+      const code = f.code.value.trim().toUpperCase();
+      if (db.projects.some(x => x.code === code && x !== p)) return toast('That code is already used', 'warn');
+      const towns = f.towns.value.split('\n').map(l => l.split(':')).filter(a => a[0].trim()).map(a => ({ name: a[0].trim(), code: (a[1] || a[0].slice(0, 2)).trim().toUpperCase() }));
+      const sep = f.sep.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a[0]).map(a => ({ code: a[0].toUpperCase(), name: a[1] || a[0], freq: a[2] || '', perMonth: Number(a[3]) || 0 }));
+      const data = { clientId: f.clientId.value, name: f.name.value.trim(), code, start: f.start.value, ackDays: +f.ackDays.value || 7, resolveDays: +f.resolveDays.value || 30,
+        towns, contractors: f.contractors.value.split('\n').map(x => x.trim()).filter(Boolean), sep };
+      if (!towns.length) return toast('Add at least one town', 'warn');
+      if (isNew) db.projects.push({ id: 'p' + Date.now(), ...data }); else Object.assign(p, data);
+      save(); m.remove(); toast(isNew ? 'Project created' : 'Project saved'); route();
+    };
+  }
+
+  // ---------- Boot ----------
+  window.addEventListener('hashchange', route);
+  document.addEventListener('click', e => { if (!e.target.closest('.dropdown')) $$('.menu.open').forEach(m => m.classList.remove('open')); });
+  window.addEventListener('online', () => { const n = $('#netState'); if (n) { n.className = 'net on'; n.textContent = 'Online'; } toast('Back online – records synced'); });
+  window.addEventListener('offline', () => { const n = $('#netState'); if (n) { n.className = 'net off'; n.textContent = 'Offline – saving on device'; } });
+  load();
+  if (!db.projects.some(p => p.id === state.projectId)) state.projectId = 'all';
+  route();
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
