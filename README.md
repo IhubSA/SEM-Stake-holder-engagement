@@ -20,7 +20,7 @@ A clickable prototype for Coombs Consulting. It shows how stakeholder engagement
 
 **Deadline flags:** items show an amber **Due in Xd** pill a few days before the deadline and a red **Overdue** / **Not acknowledged** pill after it. They appear on the dashboard, in the registers and on each record. Late contractor monthly returns are flagged on the dashboard and on the contractor's own home screen.
 
-Demo data: 2 clients and 3 projects (Notsi PV, Boshof BESS, Karee Wind Farm). Use **Reset demo data** in the yellow banner at any time.
+Demo data: 2 clients and 3 projects (Notsi PV, Boshof BESS, Karee Wind Farm), each with its own client report format. Use **Reset demo data** in the yellow banner at any time.
 
 ## Publish on GitHub Pages
 

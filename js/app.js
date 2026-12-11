@@ -182,7 +182,7 @@
     const projOpts = `<option value="all">All my projects (${vis.length})</option>` + vis.map(p => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(client(p.clientId).short)}</option>`).join('');
     const nav = navItems().map(([k, ic, lb]) => `<a href="#/${k}" class="nav-item ${view === k ? 'active' : ''}"><span class="ic">${ic}</span><span>${lb}</span>${k === 'review' && pending ? `<b class="badge">${pending}</b>` : ''}${k === 'alerts' && recentAlerts ? `<b class="badge amber">${recentAlerts}</b>` : ''}</a>`).join('');
     return `
-      <div class="proto-banner">Prototype · real Notsi PV data to ${esc(REAL_DATA.meta.lastUpdated.replace('Last updated: ', ''))} with personal names removed · changes are stored in this browser only · <a href="#" data-act="reset">Reset demo data</a></div>
+      <div class="proto-banner">Prototype · demo data only, stored in this browser · <a href="#" data-act="reset">Reset demo data</a></div>
       <header class="topbar">
         <div class="brand"><div class="logo">SE</div><div><div class="brand-name">Stakeholder Engagement Hub</div><div class="brand-sub">Coombs Consulting prototype</div></div></div>
         <div class="top-controls">
