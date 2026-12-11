@@ -2,7 +2,7 @@
    PROTOTYPE: all data lives in this browser's localStorage. All people, businesses
    and records are fictional demo data generated below. */
 
-const STORE_KEY = 'seh_prototype_v2';
+const STORE_KEY = 'seh_prototype_v3';
 
 /* Who may submit each form. 'admin' (the SEM) can always submit everything. */
 const SUBMIT_ROLES = [['clo', 'CLO'], ['contractor', 'Site contractor'], ['public', 'Public / stakeholders']];
@@ -21,27 +21,49 @@ const DEFAULT_SLA = { ackDays: 7, resolveDays: 30, reqResolveDays: 45, empResolv
 const STATUSES = ['Pending review', 'Open', 'In progress', 'Escalated', 'Closed'];
 const CLOSED_STATUSES = ['Closed'];
 
-const SEP_DEFAULT = [
-  ['CNA', 'Community Needs Analysis / structured survey', 'Once-off baseline', 0],
+const SEP_DEFAULT = [ // Lizelle's category list, Dec 2026 (REQ merged into CSR)
   ['CCF', 'Contractors Consultative Forum', 'Monthly', 1],
-  ['CPI', 'Community progress & information meetings', 'Monthly per host community', 1],
-  ['EMS', 'Emergency / service-provider coordination', 'As needed', 0],
+  ['CON', 'Confidential & Sensitive Matters', 'As required', 0],
+  ['CPI', 'Community Progress & Information Meetings (townhall)', 'Monthly per host community', 1],
+  ['CSE', 'Complaints, suggestions & enquiries (general community)', 'As received', 0],
+  ['CSR', 'Community Support Requests', 'As received', 0],
   ['END', 'Construction-to-operations transition meetings', '3–6 months before COD', 0],
-  ['FGD', 'Focus group discussions', 'Quarterly', 0.34],
   ['GRV', 'Grievance resolution meetings', 'As required', 0],
-  ['HSE', 'Health, Safety & Environmental awareness sessions', 'Monthly', 1],
-  ['INC', 'Incident-specific community engagement', 'Within 7 days of incident', 0],
-  ['IND', 'Individual consultations / directly affected persons', 'As needed', 0],
-  ['JOB', 'Employment and local recruitment engagement', 'Monthly', 1],
-  ['MON', 'Joint monitoring site visits', 'Bi-annually', 0.17],
-  ['MUN', 'Community leadership / municipal engagement', 'As required', 0],
+  ['HSE', 'Health, Safety & Environmental Awareness Sessions', 'Monthly', 1],
+  ['INC', 'Incident-Specific Community Engagement', 'Within 7 days of incident', 0],
+  ['JOB', 'Employment, Recruitment & Transport engagements', 'Monthly', 1],
+  ['MON', 'Joint Monitoring Site Visits', 'Bi-annually', 0.17],
+  ['MUN', 'Tokologo Community Leadership', 'As required', 0],
   ['PLC', 'Project Liaison Committee', 'Quarterly', 0.34],
-  ['SMME', 'SMME / local business workshops', 'Quarterly', 0.34],
-  ['SOC', 'Social responsibility activities', 'As needed', 0],
-  ['WEF', 'Women’s engagement forum', 'Quarterly', 0.34],
-  ['WKA', 'CLO community walkabouts / local presence', 'Min. 3 per week', 12],
-  ['YEF', 'Youth engagement forum', 'Quarterly', 0.34]
+  ['SMM', 'SMME / Local Business Engagements and Forums', 'Quarterly', 0.34],
+  ['SRM', 'Social Responsibility Management', 'As needed', 0],
+  ['VUL', 'Vulnerable Groups (victims / GBV / disabled) – FGD', 'Quarterly', 0.34],
+  ['WEF', 'Women’s Engagement Forums – FGD', 'Quarterly', 0.34],
+  ['WKA', 'Community Walkabouts', 'Min. 3 per week', 12],
+  ['YEF', 'Youth Engagement Forums – FGD', 'Quarterly', 0.34]
 ].map(([code, name, freq, perMonth]) => ({ code, name, freq, perMonth }));
+
+/* Client report template (e.g. Anthem's weekly report). Areas = the client's headings, in print order. */
+const RISK_LEVELS = ['Critical', 'High', 'Medium', 'Low'];
+const CLIENT_REPORT_OPTS = ['Auto', 'Include', 'Exclude'];
+const ANTHEM_AREAS = ['LOCAL EMPLOYMENT & TRANSPORT', 'LOCAL PROCUREMENT', 'CONSTRUCTION IMPACTS', 'STAKEHOLDER ENGAGEMENT, REQUESTS & ENQUIRIES', 'GRIEVANCE MANAGEMENT', 'SOCIAL RESPONSIBILITY'];
+const DEFAULT_REPORT = {
+  name: 'Weekly client report', title: 'Stakeholder Engagement: weekly feedback', note: '',
+  areas: ANTHEM_AREAS,
+  registerArea: { grievance: 'GRIEVANCE MANAGEMENT', request: 'SOCIAL RESPONSIBILITY', employment: 'LOCAL EMPLOYMENT & TRANSPORT', procurement: 'LOCAL PROCUREMENT' },
+  sepArea: { JOB: 'LOCAL EMPLOYMENT & TRANSPORT', CCF: 'LOCAL EMPLOYMENT & TRANSPORT', SMM: 'LOCAL PROCUREMENT', HSE: 'CONSTRUCTION IMPACTS', INC: 'CONSTRUCTION IMPACTS', MON: 'CONSTRUCTION IMPACTS',
+    GRV: 'GRIEVANCE MANAGEMENT', CSR: 'SOCIAL RESPONSIBILITY', SRM: 'SOCIAL RESPONSIBILITY' } // anything else: STAKEHOLDER ENGAGEMENT, REQUESTS & ENQUIRIES
+};
+const REPORT_FIELDS = [
+  { key: 'progress', label: 'Progress this week (client wording)', type: 'textarea', section: 'Client report', table: false },
+  { key: 'risks', label: 'Risks', type: 'textarea', section: 'Client report' },
+  { key: 'outstanding', label: 'Outstanding issues', type: 'textarea', section: 'Client report' },
+  { key: 'actions', label: 'Actions', type: 'textarea', section: 'Client report' },
+  { key: 'riskLevel', label: 'Risk level', type: 'select', options: RISK_LEVELS, section: 'Client report', table: true },
+  { key: 'reportArea', label: 'Client report heading (blank = default)', type: 'select', options: p => (p.report || DEFAULT_REPORT).areas, section: 'Client report' },
+  { key: 'clientReport', label: 'Client report', type: 'select', options: CLIENT_REPORT_OPTS, section: 'Client report', hint: 'Auto = open items + anything updated in the report week' },
+  { key: 'lastUpdated', label: 'Last updated', type: 'date', section: 'Client report' }
+];
 
 const REQUEST_CATEGORIES = ['Funding', 'Donation', 'Sponsorship', 'Proposal', 'Meeting request', 'Other'];
 const GRIEVANCE_CATEGORIES = ['Employment / labour', 'Procurement', 'Safety', 'Environment / dust / noise', 'Conduct of staff', 'Land / access', 'Other'];
@@ -164,6 +186,10 @@ const REGISTERS = {
     ]
   }
 };
+['engagement', 'grievance', 'request', 'employment'].forEach(k => {
+  const ev = REGISTERS[k].fields.findIndex(f => f.type === 'photo');
+  REGISTERS[k].fields.splice(ev < 0 ? REGISTERS[k].fields.length : ev, 0, ...REPORT_FIELDS.map(f => ({ ...f })));
+});
 const REGISTER_ORDER = ['engagement', 'grievance', 'request', 'employment', 'procurement', 'headcount', 'smme'];
 
 /* ---------- Seeded random for repeatable demo data ---------- */
@@ -198,6 +224,13 @@ function buildSeed() {
       sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), ackDays: 5, resolveDays: 21, access: clone(DEFAULT_ACCESS),
       escalation: [{ days: 3, to: 'CLO' }, { days: 5, to: 'Lizelle (SEM)' }, { days: 21, to: 'Client manager' }] }
   ];
+  projects[0].report = { ...clone(DEFAULT_REPORT), name: 'Anthem weekly feedback report', title: 'Notsi PV – Stakeholder Engagement: Anthem bi-weekly feedback meeting',
+    note: 'NOTE: SEM online dashboard planned for 2027; improved data capture and real-time client reporting.' };
+  projects[1].report = { ...clone(DEFAULT_REPORT), name: 'Demo Solar monthly report', title: 'Boshof BESS – Stakeholder Engagement monthly summary' };
+  projects[2].report = { ...clone(DEFAULT_REPORT), name: 'Demo Wind fortnightly report', title: 'Karee Wind Farm – Community & stakeholder update',
+    areas: ['EMPLOYMENT', 'PROCUREMENT', 'COMMUNITY & STAKEHOLDERS', 'GRIEVANCES', 'CSI'],
+    registerArea: { grievance: 'GRIEVANCES', request: 'CSI', employment: 'EMPLOYMENT', procurement: 'PROCUREMENT' },
+    sepArea: { JOB: 'EMPLOYMENT', CCF: 'EMPLOYMENT', SMM: 'PROCUREMENT', GRV: 'GRIEVANCES', CSR: 'CSI', SRM: 'CSI' } };
   projects[2].access.procurement = ['clo', 'contractor']; // example: this client lets CLOs log procurement too
 
   const users = [
@@ -254,16 +287,18 @@ function buildSeed() {
     JOB: 'Recruitment process explained; CVs collected and database registration assisted.',
     WKA: 'Walkabout in town; informal concerns noted about truck traffic.',
     PLC: 'PLC meeting held; minutes and attendance register signed.',
-    SMME: 'SMME workshop on supplier registration and compliance documents.',
+    SMM: 'SMME workshop on supplier registration and compliance documents.',
     MUN: 'Municipal engagement on procurement process and local SMME protection.',
-    FGD: 'Focus group on community needs and project perceptions.',
+    VUL: 'Focus group with the victim empowerment centre and disability centre.',
+    CSE: 'Community enquiry answered by the CLO.',
+    SRM: 'Community outreach: donations delivered to the eldercare centre.',
     WEF: 'Women’s forum discussed employment of women on site.',
     YEF: 'Youth forum on learnerships and skills programmes.',
     GRV: 'Grievance resolution meeting held with complainant and contractor.',
-    IND: 'Individual consultation with affected household.',
+
     MON: 'Joint site monitoring visit with community representatives.'
   };
-  const sepWeights = ['WKA', 'WKA', 'WKA', 'WKA', 'CPI', 'CPI', 'CCF', 'HSE', 'JOB', 'JOB', 'PLC', 'SMME', 'MUN', 'FGD', 'WEF', 'YEF', 'GRV', 'IND', 'MON'];
+  const sepWeights = ['WKA', 'WKA', 'WKA', 'WKA', 'CPI', 'CPI', 'CCF', 'HSE', 'JOB', 'JOB', 'PLC', 'SMM', 'MUN', 'VUL', 'WEF', 'YEF', 'GRV', 'CSE', 'MON', 'SRM'];
 
   projects.forEach((proj, pi) => {
     const months = Math.max(1, Math.round((new Date(today) - new Date(proj.start)) / (30 * 864e5)));
@@ -358,5 +393,34 @@ function buildSeed() {
   add('procurement', p1, p1.towns[0], { month: today.slice(0, 7), town: 'Dealesville', contractor: 'Contractor A (EPC)', smme: verifiedSmme[0].businessName,
     goods: 'Catering for site induction', value: 18500, comments: '', status: 'Pending review' }, 'Contractor');
 
-  return { version: 2, clients, projects, users, records, counters, createdAt: today };
+  // Items written up for this week's client report (fictional, modelled on a real weekly report)
+  const wk = n => addDays(today, -n);
+  const sepOf = c => { const x = p1.sep.find(s => s.code === c); return x.code + ' – ' + x.name; };
+  add('employment', p1, p1.towns[0], { date: wk(9), town: 'Dealesville', contractor: 'Contractor B (Civils)', issue: 'Subcontractors recruiting labour through SMMEs, bypassing the agreed local recruitment desk.',
+    owner: 'SEM', status: 'Open', progress: 'Recruitment desk reports recruitment bypass and alleged poaching of workers after onboarding.', risks: 'Labour unrest; inconsistent wages and benefits; duplicated onboarding costs.',
+    outstanding: 'Evidence of specific cases; compliance across 26 SMMEs.', actions: 'Recruitment desk to document cases and audit SMMEs; EPC to enforce site instruction.', riskLevel: 'High', lastUpdated: wk(1) }, 'CLO');
+  add('employment', p1, p1.towns[1], { date: wk(20), town: 'Boshof', contractor: 'Contractor E (Transport)', issue: 'Worker transport from Boshof: taxi compliance checks disputed.',
+    owner: 'CLO Boshof', status: 'In progress', progress: 'Boshof recruitment under way (20+ employed); daily taxi transport in place.', risks: 'Transport not reaching site on time.',
+    outstanding: 'Passenger numbers and taxi compliance not verified.', actions: 'CLO and HSE to verify and resolve outstanding transport issues.', riskLevel: 'Medium', lastUpdated: wk(3) }, 'CLO');
+  add('grievance', p1, p1.towns[2], { town: 'Hertzogville', complainant: 'Farm owner (S322 road)', phone: '0825550101', category: 'Environment / dust / noise',
+    nature: 'Dust from construction traffic on the gravel road affecting crops and the farmhouse.', dateOccurred: wk(12), dateReported: wk(11), lodged: 'Letter / email', dateAck: wk(10),
+    status: 'Escalated', reportArea: 'CONSTRUCTION IMPACTS', riskLevel: 'Critical', lastUpdated: wk(3),
+    progress: 'Dust complaint escalated; daily watering on non-rainy days instructed. Further complaint received.', risks: 'Critical regulatory, health, environmental and reputational risks.',
+    outstanding: 'No verified dust suppression evidence or formal written reply.', actions: 'EPC/HSE to verify watering, issue formal response and corrective plan.' }, 'CLO');
+  add('grievance', p1, p1.towns[0], { town: 'Dealesville', complainant: 'Group of farmers', phone: '0825550102', category: 'Land / access',
+    nature: 'Road deteriorating under construction traffic; farmers threaten a damages claim.', dateOccurred: wk(25), dateReported: wk(24), lodged: 'Meeting', dateAck: wk(23),
+    status: 'Escalated', reportArea: 'CONSTRUCTION IMPACTS', riskLevel: 'High', lastUpdated: wk(1),
+    progress: 'Road grievance re-escalated; a farmer threatened a R5m claim if the road condition does not improve.', risks: 'Potential litigation, agricultural losses, road safety and construction disruption.',
+    outstanding: 'Road rehabilitation plan and written feedback.', actions: 'EPC to inspect road urgently and refer threatened claim to legal.' }, 'CLO');
+  add('engagement', p1, p1.towns[0], { date: wk(2), town: 'Dealesville', sep: sepOf('PLC'), stakeholders: 'PLC members', attendees: 14, outcomes: 'PLC structure and compliance reviewed.',
+    owner: 'SEM', status: 'Open', progress: 'PLC structure and compliance rectification planned for Q1 2027.', risks: 'Representation and governance gaps.', outstanding: 'PLC rectification before next meeting.',
+    actions: 'Complete corrective actions before the next PLC meeting.', lastUpdated: wk(2) });
+  add('engagement', p1, p1.towns[1], { date: wk(9), town: 'Boshof', sep: sepOf('SMM'), stakeholders: 'Local SMMEs', attendees: 177, outcomes: 'SMME Open Day: 177 participants, including 151 SMMEs.',
+    owner: 'SEM', status: 'Closed', clientReport: 'Include', progress: 'SMME Open Day: 177 participants, including 151 SMMEs (carry-forward highlight).', actions: 'Feedback survey results to be shared in January.' });
+  add('engagement', p1, p1.towns[1], { date: wk(4), town: 'Boshof', sep: sepOf('SRM'), stakeholders: 'Eldercare centre', attendees: 40, outcomes: 'Donations delivered to the eldercare centre.',
+    owner: 'SEM', status: 'Closed', progress: 'Community outreach – donations and support to the eldercare centre in Boshof.', outstanding: 'Will continue to support where possible.' });
+  add('engagement', p1, p1.towns[0], { date: wk(3), town: 'Dealesville', sep: sepOf('CON'), stakeholders: 'Local organisation', outcomes: 'Sensitive enquiry referred to the client.',
+    owner: 'Client', status: 'Escalated', clientReport: 'Include', progress: 'Sensitive enquiry remains with the client for review.', outstanding: 'Client response outstanding.', actions: 'Client to review and respond; handle confidentially.' });
+
+  return { version: 3, clients, projects, users, records, counters, createdAt: today };
 }

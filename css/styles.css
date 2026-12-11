@@ -174,3 +174,21 @@ details.access table { border-collapse: collapse; width: 100%; margin: 6px 0; } 
 details.access th:first-child, details.access td:first-child { text-align: left; } details.access input { min-height: auto; width: 18px; height: 18px; }
 .summary-list { margin: 8px 0 0; padding-left: 20px; } .summary-list li { margin: 3px 0; }
 details.access td:first-child { white-space: nowrap; }
+.form-sec { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; background: #fafcfd; }
+.form-sec summary { cursor: pointer; font-weight: 600; color: var(--brand-dk); padding: 4px 0; }
+.form-sec > .form { margin-top: 10px; }
+.form-sec-h { font-weight: 700; color: var(--brand-dk); border-top: 1px solid var(--line); padding-top: 12px; margin-top: 4px; }
+.report-card { overflow-x: auto; }
+.client-report { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 900px; }
+.client-report th, .client-report td { border: 1px solid #c7d3e0; padding: 7px 9px; vertical-align: top; text-align: left; }
+.client-report thead .t1 th { background: #17365D; color: #fff; font-size: 15px; }
+.client-report thead .t2 th { background: #E8EFF6; color: var(--ink); font-weight: 500; } .client-report .note { font-style: italic; }
+.client-report thead .hd th { background: #17365D; color: #fff; }
+.client-report td.area { background: #DCE6F1; color: #17365D; font-weight: 700; width: 170px; }
+.client-report td.risk { color: #b91c1c; font-weight: 600; }
+.client-report tr.hot td:not(.area) { background: #fff7f7; }
+.client-report .why { font-size: 11.5px; color: var(--ink2); margin-top: 3px; }
+.client-report .ctl-col { white-space: nowrap; width: 80px; border: 0; } .client-report .ctl-col .btn { margin: 0 2px 4px 0; }
+.client-report thead .hd th.noprint { background: transparent; border: 0; }
+.linkrow { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
+@media print { #printArea .client-report, #printArea table { font-size: 9px; } #printArea th { background: #17365D !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }

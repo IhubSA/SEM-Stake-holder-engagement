@@ -169,8 +169,8 @@
   // ---------- Layout ----------
   function navItems() {
     if (state.role === 'public') return [];
-    const D = ['dashboard', '📊', 'Dashboard'], R = ['registers', '🗂️', 'Registers'], C = ['capture', '➕', 'Capture'], V = ['review', '📥', 'Review'], A = ['alerts', '🔔', 'Alerts'], S = ['setup', '⚙️', 'Setup'];
-    return { admin: [D, R, C, V, A, S], clo: [D, R, C, A], contractor: [C, R, A], client: [D, R] }[state.role] || [D];
+    const D = ['dashboard', '📊', 'Dashboard'], R = ['registers', '🗂️', 'Registers'], C = ['capture', '➕', 'Capture'], V = ['review', '📥', 'Review'], A = ['alerts', '🔔', 'Alerts'], S = ['setup', '⚙️', 'Setup'], P = ['reports', '📄', 'Client reports'];
+    return { admin: [D, R, C, V, P, A, S], clo: [D, R, C, A], contractor: [C, R, A], client: [D, R] }[state.role] || [D];
   }
 
   function shell(view, inner) {
@@ -214,6 +214,7 @@
     if (view === 'review') inner = review();
     if (view === 'setup') inner = setup();
     if (view === 'alerts') inner = alertsPage();
+    if (view === 'reports') inner = reportsPage();
     app.innerHTML = shell(view, inner);
     bindShell();
     if (view === 'dashboard') drawCharts();
@@ -221,6 +222,7 @@
     if (view === 'capture') bindCapture(parts[1]);
     if (view === 'review') bindReview();
     if (view === 'setup') bindSetup();
+    if (view === 'reports') bindReports();
     if (view === 'alerts') $$('[data-open]').forEach(tr => tr.onclick = () => { const [rg, id] = tr.dataset.open.split(':'); if (id) openRecord(rg, id); });
   }
 
@@ -534,7 +536,9 @@
     const def = REGISTERS[reg]; const p = project(r.projectId);
     const ro = state.role === 'client' || (state.role === 'contractor' && r.status !== 'Pending review');
     const m = reg === 'grievance' ? grvMetrics(r) : null;
-    const fields = def.fields.map(f => {
+    const fields = !ro ? renderFields(def, p, f => f.type === 'photo' ? r[f.key] : r[f.key], 'm_', !!(r.progress || r.risks || r.riskLevel)) +
+      def.fields.filter(f => f.type === 'photo' && r[f.key]).map(f => `<div class="kv"><div class="k">${esc(f.label)} (saved)</div><div class="v"><img class="evidence" src="${r[f.key]}" alt="evidence"></div></div>`).join('') :
+      def.fields.filter(f => !(f.section && state.role === 'contractor')).map(f => {
       if (ro && f.sensitive) return `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v muted">restricted</div></div>`;
       if (f.type === 'photo') return r[f.key] ? `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v"><img class="evidence" src="${r[f.key]}" alt="evidence"></div></div>` : '';
       if (ro) return `<div class="kv"><div class="k">${esc(f.label)}</div><div class="v">${cellValue(reg, r, f) || '<span class="muted">–</span>'}</div></div>`;
@@ -563,7 +567,9 @@
     if (sv) sv.onclick = () => {
       const data = readForm($('#mForm', modal), def, 'm_');
       if (data._invalid) return toast('Please complete: ' + data._invalid, 'warn');
+      const before = r.lastUpdated;
       Object.assign(r, data.values); r.status = $('[name=status]', modal).value;
+      if (!data.values.lastUpdated || data.values.lastUpdated === before) r.lastUpdated = today(); // saving = updated today
       if (reg === 'grievance' && r.status === 'Closed' && !r.dateResolved) r.dateResolved = today();
       if (reg === 'grievance' && r.status !== 'Pending review' && !r.dateAck) r.dateAck = today();
       if (reg === 'request' && r.status === 'Closed' && !r.dateClosed) r.dateClosed = today();
@@ -572,6 +578,14 @@
   }
 
   // ---------- Forms ----------
+  // Normal fields, then the optional "Client report" fields folded into a section (hidden from contractors)
+  function renderFields(def, p, valueOf, prefix = '', open = false) {
+    const main = def.fields.filter(f => !f.section), extra = def.fields.filter(f => f.section);
+    let html = main.map(f => fieldInput(f, p, valueOf ? valueOf(f) : null, prefix)).join('');
+    if (extra.length && ['admin', 'clo'].includes(state.role))
+      html += `<details class="wide form-sec" ${open ? 'open' : ''}><summary>📄 Client report wording (optional) – used in the weekly client report</summary><div class="form">${extra.map(f => fieldInput(f, p, valueOf ? valueOf(f) : null, prefix)).join('')}</div></details>`;
+    return html;
+  }
   function fieldInput(f, p, value, prefix = '', publicMode = false) {
     const name = prefix + f.key; const req = f.required ? 'required' : '';
     const label = (publicMode && f.publicLabel) || f.label;
@@ -640,7 +654,7 @@
       <section class="card form-card">
         <form id="capForm" class="form" novalidate>
           <label class="field"><span>Project <b class="req">*</b></span><select id="capProj">${vis.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.name)} · ${esc(client(x.clientId).short)}</option>`).join('')}</select></label>
-          <div id="capFields" class="form">${def.fields.map(f => fieldInput(f, p)).join('')}</div>
+          <div id="capFields" class="form">${renderFields(def, p)}</div>
           <div class="field wide"><span>Location</span><button type="button" class="btn" id="gpsBtn">📍 Add my GPS location</button><input type="hidden" name="gps"><small id="gpsTxt"></small></div>
           <div class="form-actions wide"><a class="btn" href="#/capture">Cancel</a><button class="btn primary big" type="submit">Save record</button></div>
         </form>
@@ -653,7 +667,7 @@
       if (u.role === 'contractor') { const c = $('[name=contractor]', form); if (c) { c.value = u.contractor; c.disabled = true; } }
       if (qp.get('m')) { const m = $('[name=month]', form); if (m) m.value = qp.get('m'); } };
     bindPhotoInputs(form); lock();
-    $('#capProj').onchange = e => { const p = project(e.target.value); $('#capFields').innerHTML = def.fields.map(f => fieldInput(f, p)).join(''); bindPhotoInputs(form); lock(); };
+    $('#capProj').onchange = e => { const p = project(e.target.value); $('#capFields').innerHTML = renderFields(def, p); bindPhotoInputs(form); lock(); };
     $('#gpsBtn').onclick = () => {
       if (!navigator.geolocation) return toast('GPS not available on this device', 'warn');
       $('#gpsTxt').textContent = 'Getting location…';
@@ -751,6 +765,132 @@
     $$('[data-edit]').forEach(b => b.onclick = () => { const [reg, id] = b.dataset.edit.split(':'); openRecord(reg, id); });
   }
 
+  // ---------- Client reports (e.g. Anthem weekly) ----------
+  const REPORT_REGS = ['engagement', 'grievance', 'request', 'employment'];
+  function tplOf(p) { return p.report || DEFAULT_REPORT; }
+  function areaFor(reg, r, p) {
+    const t = tplOf(p);
+    if (r.reportArea && t.areas.includes(r.reportArea)) return r.reportArea;
+    const fallback = t.defaultArea && t.areas.includes(t.defaultArea) ? t.defaultArea : t.areas.find(a => /STAKEHOLDER|COMMUNITY/i.test(a)) || t.areas[t.areas.length - 1];
+    if (reg === 'engagement') { const code = String(r.sep || '').split(' ')[0]; return (t.sepArea || {})[code] || fallback; }
+    return (t.registerArea || {})[reg] || fallback;
+  }
+  function reportText(reg, r) {
+    const base = { engagement: (r.sep || '').split(' – ')[0] + ': ' + (r.outcomes || r.stakeholders || ''), grievance: r.category + ': ' + (r.nature || ''),
+      request: r.requester + ': ' + (r.description || ''), employment: r.issue || '' }[reg];
+    return r.progress || base;
+  }
+  function reportItems(p, from, to) {
+    const t = tplOf(p), out = [];
+    const inWin = d => d && d.slice(0, 10) >= from && d.slice(0, 10) <= to;
+    REPORT_REGS.forEach(reg => db.records[reg].filter(r => r.projectId === p.id).forEach(r => {
+      const dates = [recDate(reg, r), r.lastUpdated, r.dateResolved, r.dateClosed, r.dateAck].filter(Boolean);
+      const updated = dates.some(inWin), open = !isClosed(r) && r.status !== 'Pending review', flag = r.clientReport || 'Auto';
+      let why = flag === 'Include' ? 'Included manually' : open ? (updated ? 'Open · updated this week' : 'Open (carried forward)') : updated ? 'Closed this week' : '';
+      const key = state.reportKeyOnly === false || updated || r.status === 'Escalated' || ['Critical', 'High'].includes(r.riskLevel) || !!r.progress;
+      const take = flag !== 'Exclude' && (flag === 'Include' || (open && key) || (updated && r.status !== 'Pending review'));
+      if (open && !key && flag !== 'Include') why = 'quiet';
+      const area = areaFor(reg, r, p);
+      const prio = r.status === 'Escalated' || r.riskLevel === 'Critical' ? 0 : r.riskLevel === 'High' ? 1 : open ? 2 : 3;
+      const last = dates.sort().pop() || '';
+      out.push({ reg, r, area, areaIdx: t.areas.indexOf(area), prio, last, why, take, excluded: flag === 'Exclude', noWording: !r.progress,
+        progress: reportText(reg, r), risks: r.risks || 'none', outstanding: r.outstanding || r.nextSteps || 'none', actions: r.actions || r.nextSteps || 'none' });
+    }));
+    // automatic summary lines from procurement and contractor returns
+    const pr = db.records.procurement.filter(r => r.projectId === p.id && r.status !== 'Pending review' && r.month >= from.slice(0, 7) && r.month <= to.slice(0, 7));
+    const autos = [];
+    if (pr.length) autos.push({ auto: true, area: (t.registerArea || {}).procurement || t.areas[1], progress: `Local procurement logged for ${fmtDate(to.slice(0, 7))}: ${money(pr.reduce((a, r) => a + (+r.value || 0), 0))} with ${new Set(pr.map(r => r.smme)).size} local SMMEs.`, risks: 'none', outstanding: 'none', actions: 'none' });
+    const hc = db.records.headcount.filter(r => r.projectId === p.id && r.status !== 'Pending review');
+    if (hc.length) { const m = hc.map(r => r.month).sort().pop(); const rows = hc.filter(r => r.month === m); const L = rows.reduce((a, r) => a + (+r.local || 0), 0);
+      autos.push({ auto: true, area: (t.registerArea || {}).employment || t.areas[0], progress: `Local workers per latest contractor returns (${fmtDate(m)}): ${L} (${L ? Math.round(rows.reduce((a, r) => a + (+r.women || 0), 0) / L * 100) : 0}% women, ${L ? Math.round(rows.reduce((a, r) => a + (+r.youth || 0), 0) / L * 100) : 0}% youth).`, risks: 'none', outstanding: 'none', actions: 'none' }); }
+    autos.forEach(a => { a.areaIdx = t.areas.indexOf(a.area); a.prio = -1; a.take = a.areaIdx >= 0 && state.reportAutoLines !== false; a.why = 'Automatic summary'; a.last = ''; });
+    const all = out.concat(autos);
+    const sorted = all.filter(x => x.take && x.areaIdx >= 0).sort((a, b) => a.areaIdx - b.areaIdx || a.prio - b.prio || b.last.localeCompare(a.last));
+    return { items: sorted, excluded: all.filter(x => x.excluded), quiet: all.filter(x => x.why === 'quiet' && !x.excluded), template: t };
+  }
+  function reportProject() { const vis = visibleProjects(); return vis.find(p => p.id === (state.reportProject || state.projectId)) || vis[0]; }
+  function reportRange() {
+    if (!state.reportTo) { state.reportTo = today(); state.reportFrom = addD(today(), -7); }
+    return [state.reportFrom, state.reportTo];
+  }
+  function reportsPage() {
+    const p = reportProject(); const [from, to] = reportRange(); const { items, excluded, quiet, template: t } = reportItems(p, from, to);
+    const n = {}; let html = '';
+    const groups = t.areas.map(a => ({ a, rows: items.filter(i => i.area === a) }));
+    groups.forEach(g => g.rows.forEach((it, i) => {
+      const rr = it.r;
+      html += `<tr class="${it.prio <= 0 && !it.auto ? 'hot' : ''}">${i === 0 ? `<td class="area" rowspan="${g.rows.length}">${esc(g.a)}</td>` : ''}
+        <td>${i + 1}. ${esc(it.progress)}<div class="why">${esc(it.why)}${rr && rr.riskLevel ? ' · ' + esc(rr.riskLevel) + ' risk' : ''}${it.noWording && !it.auto ? ' · <span class="amber-t">no client wording yet</span>' : ''}</div></td>
+        <td class="${/critical|high/i.test(it.risks) || (rr && ['Critical', 'High'].includes(rr.riskLevel)) ? 'risk' : ''}">${esc(it.risks)}</td><td>${esc(it.outstanding)}</td><td>${esc(it.actions)}</td>
+        <td class="noprint ctl-col">${rr ? `<button class="btn sm" data-edit="${it.reg}:${rr.id}" title="Edit wording">✎</button><button class="btn sm" data-excl="${it.reg}:${rr.id}" title="Leave out of client report">✕</button>` : ''}</td></tr>`;
+    }));
+    const empty = groups.filter(g => !g.rows.length).map(g => g.a);
+    return `<div class="page-head"><div><h1>Client reports</h1><div class="muted">Pulls the key items for one project and week from all registers, in the client's own format. Open items carry forward; anything logged, updated or closed in the week is added; Critical / High risks go to the top.</div></div>
+        <div class="actions"><button class="btn" id="repCopy">📋 Copy for email / Word</button><button class="btn" id="repPrint">🖨 PDF / print</button><button class="btn primary" id="repXlsx">⬇ Excel</button></div></div>
+      <div class="filters">
+        <label class="ctl"><span>Project</span><select id="repProj">${visibleProjects().map(x => `<option value="${x.id}" ${x.id === p.id ? 'selected' : ''}>${esc(x.name)} · ${esc(tplOf(x).name)}</option>`).join('')}</select></label>
+        <label class="ctl"><span>From</span><input type="date" id="repFrom" value="${from}"></label>
+        <label class="ctl"><span>To</span><input type="date" id="repTo" value="${to}"></label>
+        <label class="check small"><input type="checkbox" id="repKey" ${state.reportKeyOnly !== false ? 'checked' : ''}> Key items only</label>
+        <label class="check small"><input type="checkbox" id="repAuto" ${state.reportAutoLines !== false ? 'checked' : ''}> Add automatic procurement & headcount lines</label>
+        <span class="muted small">${items.length} items</span>
+      </div>
+      <section class="card report-card"><div id="reportDoc">
+        <table class="client-report">
+          <thead><tr class="t1"><th colspan="5">${esc(t.title || p.name)}</th></tr>
+            <tr class="t2"><th colspan="5">Week: ${fmtDate(from)} – ${fmtDate(to)} (key items only)</th></tr>
+            ${t.note ? `<tr class="t2"><th colspan="5" class="note">${esc(t.note)}</th></tr>` : ''}
+            <tr class="hd"><th>Area</th><th>Progress this week</th><th>Risks</th><th>Outstanding issues</th><th>Actions</th><th class="noprint"></th></tr></thead>
+          <tbody>${html || '<tr><td colspan="6" class="empty">Nothing to report for this week.</td></tr>'}</tbody></table></div>
+        ${empty.length ? `<div class="muted small mt">No items this week under: ${empty.map(esc).join(', ')}.</div>` : ''}
+      </section>
+      ${quiet.length ? `<section class="card"><h3>Open but quiet this week (${quiet.length})</h3><div class="muted small">Open items with no update this week, no High/Critical risk and no client wording, left out by "Key items only". Add one with ＋ (or untick "Key items only" to show all).</div>${quiet.map(x => `<div class="linkrow"><span><span class="mono">${esc(x.r.ref)}</span> · ${esc(x.progress.slice(0, 110))}</span><button class="btn sm" data-force="${x.reg}:${x.r.id}">＋ Include</button></div>`).join('')}</section>` : ''}
+      ${excluded.length ? `<section class="card"><h3>Left out of the client report (${excluded.length})</h3>${excluded.map(x => `<div class="linkrow"><span><span class="mono">${esc(x.r.ref)}</span> · ${esc(x.progress.slice(0, 110))}</span><button class="btn sm" data-incl="${x.reg}:${x.r.id}">Put back</button></div>`).join('')}</section>` : ''}
+      <section class="card"><h3>How to make it read well</h3><div class="small muted">Open any item (✎) and fill the <b>Client report wording</b> section: Progress this week, Risks, Outstanding issues, Actions, Risk level, and the heading it belongs under (e.g. move a dust grievance to <i>Construction impacts</i>). The wording carries forward, so each week you only change what moved. Headings and the default heading per category are set per client on the Setup page.</div></section>`;
+  }
+  function reportAoa() {
+    const p = reportProject(); const [from, to] = reportRange(); const { items, template: t } = reportItems(p, from, to);
+    const aoa = [[t.title || p.name, '', '', '', ''], [`Week: ${fmtDate(from)} – ${fmtDate(to)} (key items only)`, '', '', '', '']];
+    const merges = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } }];
+    if (t.note) { aoa.push([t.note, '', '', '', '']); merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 4 } }); }
+    aoa.push([]); aoa.push(['Area', 'Progress this week', 'Risks', 'Outstanding issues', 'Actions']);
+    t.areas.forEach(a => { const rows = items.filter(i => i.area === a); if (!rows.length) return; const start = aoa.length;
+      rows.forEach((it, i) => aoa.push([i === 0 ? a : '', `${i + 1}. ${it.progress}`, it.risks, it.outstanding, it.actions]));
+      if (rows.length > 1) merges.push({ s: { r: start, c: 0 }, e: { r: start + rows.length - 1, c: 0 } }); });
+    return { aoa, merges, p, t, from, to };
+  }
+  function bindReports() {
+    $('#repProj').onchange = e => { state.reportProject = e.target.value; route(); };
+    $('#repFrom').onchange = e => { state.reportFrom = e.target.value; route(); };
+    $('#repTo').onchange = e => { state.reportTo = e.target.value; route(); };
+    $('#repAuto').onchange = e => { state.reportAutoLines = e.target.checked; route(); };
+    $('#repKey').onchange = e => { state.reportKeyOnly = e.target.checked; route(); };
+    const setFlag = (s, v) => { const [reg, id] = s.split(':'); const r = db.records[reg].find(x => x.id === id); r.clientReport = v; save(); route(); toast(v === 'Exclude' ? r.ref + ' left out of the client report' : r.ref + ' put back'); };
+    $$('[data-excl]').forEach(b => b.onclick = () => setFlag(b.dataset.excl, 'Exclude'));
+    $$('[data-incl]').forEach(b => b.onclick = () => setFlag(b.dataset.incl, 'Auto'));
+    $$('[data-force]').forEach(b => b.onclick = () => setFlag(b.dataset.force, 'Include'));
+    $$('[data-edit]').forEach(b => b.onclick = () => { const [reg, id] = b.dataset.edit.split(':'); openRecord(reg, id); });
+    $('#repXlsx').onclick = () => {
+      if (typeof XLSX === 'undefined') return toast('Excel export needs an internet connection the first time.', 'warn');
+      const { aoa, merges, p, to } = reportAoa(); const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!merges'] = merges;
+      ws['!cols'] = [{ wch: 30 }, { wch: 64 }, { wch: 40 }, { wch: 44 }, { wch: 50 }];
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Weekly report');
+      XLSX.writeFile(wb, `${p.name.replace(/\s+/g, '-')}_${tplOf(p).name.replace(/\s+/g, '-')}_${to}.xlsx`); toast('Download started');
+    };
+    const docHtml = () => { const c = $('#reportDoc').cloneNode(true); $$('.noprint, .why', c).forEach(e => e.remove());
+      $$('table', c).forEach(t => t.setAttribute('style', 'border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10pt'));
+      $$('th,td', c).forEach(td => td.setAttribute('style', 'border:1px solid #9fb3c8;padding:4px 6px;vertical-align:top;text-align:left;' + (td.closest('thead') ? 'background:#17365D;color:#fff;' : '') + (td.classList.contains('area') ? 'background:#DCE6F1;color:#17365D;font-weight:bold;' : '') + (td.classList.contains('risk') ? 'color:#C00000;font-weight:bold;' : '')));
+      return c.innerHTML; };
+    $('#repCopy').onclick = () => {
+      const html = docHtml();
+      if (navigator.clipboard && window.ClipboardItem) navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([$('#reportDoc').innerText], { type: 'text/plain' }) })]).then(() => toast('Copied – paste into your email or Word'), () => fallbackCopy(html));
+      else fallbackCopy(html);
+    };
+    const fallbackCopy = html => { const d = document.createElement('div'); d.innerHTML = html; d.style.position = 'fixed'; d.style.left = '-9999px'; document.body.appendChild(d);
+      const rg = document.createRange(); rg.selectNodeContents(d); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); document.execCommand('copy'); sel.removeAllRanges(); d.remove(); toast('Copied – paste into your email or Word'); };
+    $('#repPrint').onclick = () => { let pa = $('#printArea'); if (!pa) { pa = document.createElement('div'); pa.id = 'printArea'; document.body.appendChild(pa); } pa.innerHTML = docHtml(); window.print(); };
+  }
+
   // ---------- Alerts ----------
   function alertsPage() {
     const all = buildAlerts(); const u = me();
@@ -790,6 +930,7 @@
       <div class="small"><b>Contractors:</b> ${p.contractors.length} · <b>SEP categories:</b> ${p.sep.length}</div>
       <div class="small"><b>Deadlines:</b> grievances acknowledge ${p.ackDays}d / resolve ${p.resolveDays}d · requests ${p.reqResolveDays}d · employment ${p.empResolveDays}d · contractor returns by day ${p.returnDueDay} · warn ${p.warnDays}d before</div>
       <div class="small"><b>Escalation:</b> ${(p.escalation || []).map(e => 'day ' + e.days + ' → ' + esc(e.to)).join(', ')}</div>
+      <div class="small"><b>Client report:</b> ${esc(tplOf(p).name)} · ${tplOf(p).areas.length} headings</div>
       <details class="access"><summary>Who can submit each form</summary><table><thead><tr><th>Form</th><th>SEM</th>${SUBMIT_ROLES.map(([k, l]) => `<th>${l}</th>`).join('')}</tr></thead><tbody>${
         REGISTER_ORDER.map(reg => `<tr><td>${REGISTERS[reg].icon} ${esc(REGISTERS[reg].short)}</td><td><input type="checkbox" checked disabled></td>${SUBMIT_ROLES.map(([k]) => {
           const can = k !== 'public' || REGISTERS[reg].public;
@@ -830,6 +971,12 @@
         <label class="field wide"><span>Grievance escalation – one step per line as <i>days open | who is alerted</i> (CLO, Lizelle (SEM), Client manager…)</span><textarea name="escalation" rows="3">${esc((tpl.escalation || []).map(e => e.days + ' | ' + e.to).join('\n'))}</textarea></label>
         <label class="field wide"><span>Towns – one per line as <i>Name : CODE</i></span><textarea name="towns" rows="3">${esc(tpl.towns.map(t => t.name + ' : ' + t.code).join('\n'))}</textarea></label>
         <label class="field wide"><span>Contractors – one per line</span><textarea name="contractors" rows="4">${esc(tpl.contractors.join('\n'))}</textarea></label>
+        <div class="wide form-sec-h">📄 Client report format</div>
+        <label class="field"><span>Report name</span><input name="repName" value="${esc(tplOf(tpl).name)}"></label>
+        <label class="field"><span>Report title (top line)</span><input name="repTitle" value="${esc(isNew ? '' : tplOf(tpl).title)}"></label>
+        <label class="field wide"><span>Note line under the title (optional)</span><input name="repNote" value="${esc(isNew ? '' : tplOf(tpl).note || '')}"></label>
+        <label class="field wide"><span>Client's report headings – one per line, in print order</span><textarea name="repAreas" rows="6">${esc(tplOf(tpl).areas.join('\n'))}</textarea></label>
+        <label class="field wide"><span>Which heading each register and SEP code goes under – one per line as <i>register or CODE | HEADING</i> (anything not listed goes under the stakeholder / community heading)</span><textarea name="repMap" rows="8" class="mono small">${esc(Object.entries(tplOf(tpl).registerArea || {}).concat(Object.entries(tplOf(tpl).sepArea || {})).map(([k, v]) => k + ' | ' + v).join('\n'))}</textarea></label>
         <label class="field wide"><span>SEP categories – one per line as <i>CODE | Name | Frequency | planned per month</i></span><textarea name="sep" rows="8" class="mono small">${esc(tpl.sep.map(s => [s.code, s.name, s.freq, s.perMonth].join(' | ')).join('\n'))}</textarea></label>
       </form></div><div class="modal-foot"><button class="btn x">Cancel</button><button class="btn primary" id="pSave">${isNew ? 'Create project' : 'Save'}</button></div></div>`;
     document.body.appendChild(m);
@@ -845,7 +992,12 @@
       const towns = f.towns.value.split('\n').map(l => l.split(':')).filter(a => a[0].trim()).map(a => ({ name: a[0].trim(), code: (a[1] || a[0].slice(0, 2)).trim().toUpperCase() }));
       const sep = f.sep.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a[0]).map(a => ({ code: a[0].toUpperCase(), name: a[1] || a[0], freq: a[2] || '', perMonth: Number(a[3]) || 0 }));
       const escalation = f.escalation.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a[0] && a[1]).map(a => ({ days: Number(a[0]) || 0, to: a[1] })).sort((a, b) => a.days - b.days);
-      const data = { clientId: f.clientId.value, name: f.name.value.trim(), code, start: f.start.value, ackDays: +f.ackDays.value || 7, resolveDays: +f.resolveDays.value || 30,
+      const areas = f.repAreas.value.split('\n').map(x => x.trim()).filter(Boolean);
+      const registerArea = {}, sepArea = {};
+      f.repMap.value.split('\n').map(l => l.split('|').map(x => x.trim())).filter(a => a[0] && a[1]).forEach(([k, v]) => { if (REGISTERS[k]) registerArea[k] = v; else sepArea[k.toUpperCase()] = v; });
+      const report = { name: f.repName.value.trim() || 'Weekly client report', title: f.repTitle.value.trim() || f.name.value.trim(), note: f.repNote.value.trim(), areas: areas.length ? areas : DEFAULT_REPORT.areas, registerArea, sepArea,
+        defaultArea: (tplOf(tpl).defaultArea && areas.includes(tplOf(tpl).defaultArea)) ? tplOf(tpl).defaultArea : undefined };
+      const data = { report, clientId: f.clientId.value, name: f.name.value.trim(), code, start: f.start.value, ackDays: +f.ackDays.value || 7, resolveDays: +f.resolveDays.value || 30,
         reqResolveDays: +f.reqResolveDays.value || 45, empResolveDays: +f.empResolveDays.value || 14, returnDueDay: Math.min(28, +f.returnDueDay.value || 7), warnDays: f.warnDays.value === '' ? 3 : +f.warnDays.value, escalation,
         towns, contractors: f.contractors.value.split('\n').map(x => x.trim()).filter(Boolean), sep };
       if (!towns.length) return toast('Add at least one town', 'warn');
