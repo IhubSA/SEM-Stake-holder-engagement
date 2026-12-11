@@ -18,6 +18,12 @@
     town: 'all', period: 'all', search: '', statusFilter: 'all', charts: []
   };
   function me() { return (db.users || []).find(u => u.id === state.userId) || db.users[0]; }
+  state.signedIn = localStorage.getItem('seh_signed') === '1';
+  state.previewReturn = localStorage.getItem('seh_preview') || '';
+  const DEMO_EMAIL = { u1: 'lizelle@coombs.demo', u2: 'thabo.clo@coombs.demo', u3: 'lerato.clo@coombs.demo', u4: 'site@contractor-a.demo', u5: 'site@contractor-d.demo',
+    u6: 'client@demosolar.demo', u7: 'client@demowind.demo' };
+  const emailOf = u => u.email || DEMO_EMAIL[u.id] || (u.id + '@demo');
+  const clientUser = cid => (db.users || []).find(u => u.role === 'client' && u.clientId === cid);
   Object.defineProperty(state, 'role', { get: () => me().role });
   const userLabel = u => u.name + ' – ' + u.title;
 
@@ -170,8 +176,8 @@
   // ---------- Layout ----------
   function navItems() {
     if (state.role === 'public') return [];
-    const D = ['dashboard', '📊', 'Dashboard'], R = ['registers', '🗂️', 'Registers'], C = ['capture', '➕', 'Capture'], V = ['review', '📥', 'Review'], A = ['alerts', '🔔', 'Alerts'], S = ['setup', '⚙️', 'Setup'], P = ['reports', '📄', 'Client reports'];
-    return { admin: [D, R, C, V, P, A, S], clo: [D, R, C, A], contractor: [C, R, A], client: [D, R] }[state.role] || [D];
+    const D = ['dashboard', '📊', 'Dashboard'], R = ['registers', '🗂️', 'Registers'], C = ['capture', '➕', 'Capture'], V = ['review', '📥', 'Review'], A = ['alerts', '🔔', 'Alerts'], S = ['setup', '⚙️', 'Setup'], P = ['reports', '📄', 'Client reports'], CV = ['clientview', '👁️', 'Client view'], H = ['client', '🏠', 'Home'];
+    return { admin: [D, R, C, V, P, CV, A, S], clo: [D, R, C, A], contractor: [C, R, A], client: [H, D, R] }[state.role] || [D];
   }
 
   function shell(view, inner) {
@@ -182,12 +188,14 @@
     const projOpts = `<option value="all">All my projects (${vis.length})</option>` + vis.map(p => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(client(p.clientId).short)}</option>`).join('');
     const nav = navItems().map(([k, ic, lb]) => `<a href="#/${k}" class="nav-item ${view === k ? 'active' : ''}"><span class="ic">${ic}</span><span>${lb}</span>${k === 'review' && pending ? `<b class="badge">${pending}</b>` : ''}${k === 'alerts' && recentAlerts ? `<b class="badge amber">${recentAlerts}</b>` : ''}</a>`).join('');
     return `
-      <div class="proto-banner">Prototype · demo data only, stored in this browser · <a href="#" data-act="reset">Reset demo data</a></div>
+      ${state.previewReturn && state.role === 'client' ? `<div class="preview-bar">👁️ Previewing <b>${esc(client(me().clientId).name)}</b>'s client view – exactly what they see after signing in · <a href="#" data-act="endpreview">Exit preview</a></div>` :
+      `<div class="proto-banner">Prototype · demo data only, stored in this browser · <a href="#" data-act="reset">Reset demo data</a></div>`}
       <header class="topbar">
         <div class="brand"><div class="logo">SE</div><div><div class="brand-name">Stakeholder Engagement Hub</div><div class="brand-sub">Coombs Consulting prototype</div></div></div>
         <div class="top-controls">
           <label class="ctl"><span>Project</span><select id="projSel">${projOpts}</select></label>
-          <label class="ctl"><span>Viewing as</span><select id="roleSel">${roleOpts}</select></label>
+          ${state.role === 'client' ? '' : `<label class="ctl"><span>Switch user (demo)</span><select id="roleSel">${roleOpts}</select></label>`}
+          <div class="who"><div class="who-name">${esc(me().name === 'Client' ? client(me().clientId).short : me().name)}</div><div class="who-sub">${esc(emailOf(me()))} · <a href="#" data-act="signout">Sign out</a></div></div>
           <span class="net ${navigator.onLine ? 'on' : 'off'}" id="netState">${navigator.onLine ? 'Online' : 'Offline – saving on device'}</span>
         </div>
       </header>
@@ -204,6 +212,7 @@
     const view = parts[0] || 'dashboard';
     const app = $('#app');
     if (view === 's') { app.innerHTML = portal(parts[1], parts[2]); bindPortal(parts[1], parts[2]); window.scrollTo(0, 0); return; }
+    if (view === 'login' || !state.signedIn) { if (view !== 'login') { location.hash = '#/login'; return; } app.innerHTML = loginPage(); bindLogin(); return; }
     if (state.role === 'public') { const p = visibleProjects()[0]; location.hash = '#/s/' + p.code; return; }
     if (view === 'capture' && parts[1] && !submitRegs().includes(parts[1])) { location.hash = '#/capture'; return; }
     const allowed = navItems().map(n => n[0]);
@@ -216,6 +225,8 @@
     if (view === 'setup') inner = setup();
     if (view === 'alerts') inner = alertsPage();
     if (view === 'reports') inner = reportsPage();
+    if (view === 'clientview') inner = clientViewPage();
+    if (view === 'client') inner = clientHome();
     app.innerHTML = shell(view, inner);
     bindShell();
     if (view === 'dashboard') drawCharts();
@@ -224,11 +235,15 @@
     if (view === 'review') bindReview();
     if (view === 'setup') bindSetup();
     if (view === 'reports') bindReports();
+    if (view === 'clientview') bindClientView();
+    if (view === 'client') bindClientHome();
     if (view === 'alerts') $$('[data-open]').forEach(tr => tr.onclick = () => { const [rg, id] = tr.dataset.open.split(':'); if (id) openRecord(rg, id); });
   }
 
   function bindShell() {
-    $('#roleSel').onchange = e => {
+    const so = $('[data-act=signout]'); if (so) so.onclick = e => { e.preventDefault(); signOut(); };
+    const ep = $('[data-act=endpreview]'); if (ep) ep.onclick = e => { e.preventDefault(); endPreview(); };
+    if ($('#roleSel')) $('#roleSel').onchange = e => {
       state.userId = e.target.value; localStorage.setItem('seh_user', state.userId);
       if (!visibleProjects().some(p => p.id === state.projectId)) state.projectId = 'all';
       state.town = 'all'; state.statusFilter = 'all'; state.search = '';
@@ -814,18 +829,28 @@
     if (!state.reportTo) { state.reportTo = today(); state.reportFrom = addD(today(), -7); }
     return [state.reportFrom, state.reportTo];
   }
-  function reportsPage() {
-    const p = reportProject(); const [from, to] = reportRange(); const { items, excluded, quiet, template: t } = reportItems(p, from, to);
-    const n = {}; let html = '';
+  function reportTable(p, from, to, controls) {
+    const { items, excluded, quiet, template: t } = reportItems(p, from, to);
+    let html = '';
     const groups = t.areas.map(a => ({ a, rows: items.filter(i => i.area === a) }));
     groups.forEach(g => g.rows.forEach((it, i) => {
       const rr = it.r;
       html += `<tr class="${it.prio <= 0 && !it.auto ? 'hot' : ''}">${i === 0 ? `<td class="area" rowspan="${g.rows.length}">${esc(g.a)}</td>` : ''}
-        <td>${i + 1}. ${esc(it.progress)}<div class="why">${esc(it.why)}${rr && rr.riskLevel ? ' · ' + esc(rr.riskLevel) + ' risk' : ''}${it.noWording && !it.auto ? ' · <span class="amber-t">no client wording yet</span>' : ''}</div></td>
+        <td>${i + 1}. ${esc(it.progress)}${controls ? `<div class="why">${esc(it.why)}${rr && rr.riskLevel ? ' · ' + esc(rr.riskLevel) + ' risk' : ''}${it.noWording && !it.auto ? ' · <span class="amber-t">no client wording yet</span>' : ''}</div>` : ''}</td>
         <td class="${/critical|high/i.test(it.risks) || (rr && ['Critical', 'High'].includes(rr.riskLevel)) ? 'risk' : ''}">${esc(it.risks)}</td><td>${esc(it.outstanding)}</td><td>${esc(it.actions)}</td>
-        <td class="noprint ctl-col">${rr ? `<button class="btn sm" data-edit="${it.reg}:${rr.id}" title="Edit wording">✎</button><button class="btn sm" data-excl="${it.reg}:${rr.id}" title="Leave out of client report">✕</button>` : ''}</td></tr>`;
+        ${controls ? `<td class="noprint ctl-col">${rr ? `<button class="btn sm" data-edit="${it.reg}:${rr.id}" title="Edit wording">✎</button><button class="btn sm" data-excl="${it.reg}:${rr.id}" title="Leave out of client report">✕</button>` : ''}</td>` : ''}</tr>`;
     }));
     const empty = groups.filter(g => !g.rows.length).map(g => g.a);
+    const table = `<div id="reportDoc"><table class="client-report">
+          <thead><tr class="t1"><th colspan="5">${esc(t.title || p.name)}</th></tr>
+            <tr class="t2"><th colspan="5">Week: ${fmtDate(from)} – ${fmtDate(to)} (key items only)</th></tr>
+            ${t.note ? `<tr class="t2"><th colspan="5" class="note">${esc(t.note)}</th></tr>` : ''}
+            <tr class="hd"><th>Area</th><th>Progress this week</th><th>Risks</th><th>Outstanding issues</th><th>Actions</th>${controls ? '<th class="noprint"></th>' : ''}</tr></thead>
+          <tbody>${html || `<tr><td colspan="${controls ? 6 : 5}" class="empty">Nothing to report for this week.</td></tr>`}</tbody></table></div>`;
+    return { table, items, excluded, quiet, empty, template: t };
+  }
+  function reportsPage() {
+    const p = reportProject(); const [from, to] = reportRange(); const { table, items, excluded, quiet, empty, template: t } = reportTable(p, from, to, true);
     return `<div class="page-head"><div><h1>Client reports</h1><div class="muted">Pulls the key items for one project and week from all registers, in the client's own format. Open items carry forward; anything logged, updated or closed in the week is added; Critical / High risks go to the top.</div></div>
         <div class="actions"><button class="btn" id="repCopy">📋 Copy for email / Word</button><button class="btn" id="repPrint">🖨 PDF / print</button><button class="btn primary" id="repXlsx">⬇ Excel</button></div></div>
       <div class="filters">
@@ -836,21 +861,15 @@
         <label class="check small"><input type="checkbox" id="repAuto" ${state.reportAutoLines !== false ? 'checked' : ''}> Add automatic procurement & headcount lines</label>
         <span class="muted small">${items.length} items</span>
       </div>
-      <section class="card report-card"><div id="reportDoc">
-        <table class="client-report">
-          <thead><tr class="t1"><th colspan="5">${esc(t.title || p.name)}</th></tr>
-            <tr class="t2"><th colspan="5">Week: ${fmtDate(from)} – ${fmtDate(to)} (key items only)</th></tr>
-            ${t.note ? `<tr class="t2"><th colspan="5" class="note">${esc(t.note)}</th></tr>` : ''}
-            <tr class="hd"><th>Area</th><th>Progress this week</th><th>Risks</th><th>Outstanding issues</th><th>Actions</th><th class="noprint"></th></tr></thead>
-          <tbody>${html || '<tr><td colspan="6" class="empty">Nothing to report for this week.</td></tr>'}</tbody></table></div>
+      <section class="card report-card">${table}
         ${empty.length ? `<div class="muted small mt">No items this week under: ${empty.map(esc).join(', ')}.</div>` : ''}
       </section>
       ${quiet.length ? `<section class="card"><h3>Open but quiet this week (${quiet.length})</h3><div class="muted small">Open items with no update this week, no High/Critical risk and no client wording, left out by "Key items only". Add one with ＋ (or untick "Key items only" to show all).</div>${quiet.map(x => `<div class="linkrow"><span><span class="mono">${esc(x.r.ref)}</span> · ${esc(x.progress.slice(0, 110))}</span><button class="btn sm" data-force="${x.reg}:${x.r.id}">＋ Include</button></div>`).join('')}</section>` : ''}
       ${excluded.length ? `<section class="card"><h3>Left out of the client report (${excluded.length})</h3>${excluded.map(x => `<div class="linkrow"><span><span class="mono">${esc(x.r.ref)}</span> · ${esc(x.progress.slice(0, 110))}</span><button class="btn sm" data-incl="${x.reg}:${x.r.id}">Put back</button></div>`).join('')}</section>` : ''}
       <section class="card"><h3>How to make it read well</h3><div class="small muted">Open any item (✎) and fill the <b>Client report wording</b> section: Progress this week, Risks, Outstanding issues, Actions, Risk level, and the heading it belongs under (e.g. move a dust grievance to <i>Construction impacts</i>). The wording carries forward, so each week you only change what moved. Headings and the default heading per category are set per client on the Setup page.</div></section>`;
   }
-  function reportAoa() {
-    const p = reportProject(); const [from, to] = reportRange(); const { items, template: t } = reportItems(p, from, to);
+  function reportAoa(p = reportProject(), from = reportRange()[0], to = reportRange()[1]) {
+    const { items, template: t } = reportItems(p, from, to);
     const aoa = [[t.title || p.name, '', '', '', ''], [`Week: ${fmtDate(from)} – ${fmtDate(to)} (key items only)`, '', '', '', '']];
     const merges = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 4 } }];
     if (t.note) { aoa.push([t.note, '', '', '', '']); merges.push({ s: { r: 2, c: 0 }, e: { r: 2, c: 4 } }); }
@@ -860,6 +879,20 @@
       if (rows.length > 1) merges.push({ s: { r: start, c: 0 }, e: { r: start + rows.length - 1, c: 0 } }); });
     return { aoa, merges, p, t, from, to };
   }
+  function reportXlsx(p, from, to) {
+    if (typeof XLSX === 'undefined') return toast('Excel export needs an internet connection the first time.', 'warn');
+    const { aoa, merges } = reportAoa(p, from, to); const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!merges'] = merges;
+    ws['!cols'] = [{ wch: 30 }, { wch: 64 }, { wch: 40 }, { wch: 44 }, { wch: 50 }];
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Weekly report');
+    XLSX.writeFile(wb, `${p.name.replace(/\s+/g, '-')}_${tplOf(p).name.replace(/\s+/g, '-')}_${to}.xlsx`); toast('Download started');
+  }
+  function reportDocHtml() {
+    const c = $('#reportDoc').cloneNode(true); $$('.noprint, .why', c).forEach(e => e.remove());
+    $$('table', c).forEach(t => t.setAttribute('style', 'border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10pt'));
+    $$('th,td', c).forEach(td => td.setAttribute('style', 'border:1px solid #9fb3c8;padding:4px 6px;vertical-align:top;text-align:left;' + (td.closest('thead') ? 'background:#17365D;color:#fff;' : '') + (td.classList.contains('area') ? 'background:#DCE6F1;color:#17365D;font-weight:bold;' : '') + (td.classList.contains('risk') ? 'color:#C00000;font-weight:bold;' : '')));
+    return c.innerHTML;
+  }
+  function printReport() { let pa = $('#printArea'); if (!pa) { pa = document.createElement('div'); pa.id = 'printArea'; document.body.appendChild(pa); } pa.innerHTML = reportDocHtml(); window.print(); }
   function bindReports() {
     $('#repProj').onchange = e => { state.reportProject = e.target.value; route(); };
     $('#repFrom').onchange = e => { state.reportFrom = e.target.value; route(); };
@@ -871,17 +904,8 @@
     $$('[data-incl]').forEach(b => b.onclick = () => setFlag(b.dataset.incl, 'Auto'));
     $$('[data-force]').forEach(b => b.onclick = () => setFlag(b.dataset.force, 'Include'));
     $$('[data-edit]').forEach(b => b.onclick = () => { const [reg, id] = b.dataset.edit.split(':'); openRecord(reg, id); });
-    $('#repXlsx').onclick = () => {
-      if (typeof XLSX === 'undefined') return toast('Excel export needs an internet connection the first time.', 'warn');
-      const { aoa, merges, p, to } = reportAoa(); const ws = XLSX.utils.aoa_to_sheet(aoa); ws['!merges'] = merges;
-      ws['!cols'] = [{ wch: 30 }, { wch: 64 }, { wch: 40 }, { wch: 44 }, { wch: 50 }];
-      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Weekly report');
-      XLSX.writeFile(wb, `${p.name.replace(/\s+/g, '-')}_${tplOf(p).name.replace(/\s+/g, '-')}_${to}.xlsx`); toast('Download started');
-    };
-    const docHtml = () => { const c = $('#reportDoc').cloneNode(true); $$('.noprint, .why', c).forEach(e => e.remove());
-      $$('table', c).forEach(t => t.setAttribute('style', 'border-collapse:collapse;font-family:Calibri,Arial,sans-serif;font-size:10pt'));
-      $$('th,td', c).forEach(td => td.setAttribute('style', 'border:1px solid #9fb3c8;padding:4px 6px;vertical-align:top;text-align:left;' + (td.closest('thead') ? 'background:#17365D;color:#fff;' : '') + (td.classList.contains('area') ? 'background:#DCE6F1;color:#17365D;font-weight:bold;' : '') + (td.classList.contains('risk') ? 'color:#C00000;font-weight:bold;' : '')));
-      return c.innerHTML; };
+    $('#repXlsx').onclick = () => { const [f, t] = reportRange(); reportXlsx(reportProject(), f, t); };
+    const docHtml = reportDocHtml;
     $('#repCopy').onclick = () => {
       const html = docHtml();
       if (navigator.clipboard && window.ClipboardItem) navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([$('#reportDoc').innerText], { type: 'text/plain' }) })]).then(() => toast('Copied – paste into your email or Word'), () => fallbackCopy(html));
@@ -889,7 +913,149 @@
     };
     const fallbackCopy = html => { const d = document.createElement('div'); d.innerHTML = html; d.style.position = 'fixed'; d.style.left = '-9999px'; document.body.appendChild(d);
       const rg = document.createRange(); rg.selectNodeContents(d); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rg); document.execCommand('copy'); sel.removeAllRanges(); d.remove(); toast('Copied – paste into your email or Word'); };
-    $('#repPrint').onclick = () => { let pa = $('#printArea'); if (!pa) { pa = document.createElement('div'); pa.id = 'printArea'; document.body.appendChild(pa); } pa.innerHTML = docHtml(); window.print(); };
+    $('#repPrint').onclick = printReport;
+  }
+
+  // ---------- Demo sign-in (stands in for Supabase auth) ----------
+  function signIn(uid) {
+    state.userId = uid; state.signedIn = true; state.previewReturn = '';
+    localStorage.setItem('seh_user', uid); localStorage.setItem('seh_signed', '1'); localStorage.removeItem('seh_preview');
+    state.projectId = 'all'; state.town = 'all'; state.statusFilter = 'all'; state.search = '';
+    if (state.role === 'public') location.hash = '#/s/' + visibleProjects()[0].code; else location.hash = '#/' + navItems()[0][0];
+  }
+  function signOut() { state.signedIn = false; state.previewReturn = ''; localStorage.removeItem('seh_signed'); localStorage.removeItem('seh_preview'); location.hash = '#/login'; }
+  function loginPage() {
+    const groups = [['Coombs Consulting team', ['admin', 'clo']], ['Site contractors', ['contractor']], ['Clients (read-only)', ['client']]];
+    return `<div class="login-wrap"><div class="login-card">
+      <div class="login-brand"><div class="logo">SE</div><div><b>Stakeholder Engagement Hub</b><div class="small muted">Coombs Consulting</div></div></div>
+      <h1>Sign in</h1>
+      <form id="loginForm" class="form one">
+        <label class="field wide"><span>Email</span><input type="email" name="email" autocomplete="username" placeholder="you@company.co.za" required></label>
+        <label class="field wide"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+        <button class="btn primary big wide" type="submit">Sign in</button>
+        <div class="small muted wide center"><a href="#" id="forgot">Forgot password?</a></div>
+      </form>
+      <div class="demo-accounts"><div class="small"><b>Demo accounts</b> – password <span class="mono">demo</span>, or click to sign in</div>
+        ${groups.map(([lbl, roles]) => `<div class="da-group"><div class="da-h">${lbl}</div>${db.users.filter(u => roles.includes(u.role)).map(u => `<button class="da" data-login="${u.id}"><span>${esc(u.role === 'client' ? client(u.clientId).name : u.name + ' – ' + u.title)}</span><span class="mono small">${esc(emailOf(u))}</span></button>`).join('')}</div>`).join('')}
+      </div>
+      <div class="small muted center mt">Prototype sign-in. The live system will use Supabase accounts with real passwords and password reset.<br>Community members don't sign in – they use the <a href="#/s/${db.projects[0].code}">public stakeholder form</a>.</div>
+    </div></div>`;
+  }
+  function bindLogin() {
+    $$('[data-login]').forEach(b => b.onclick = () => signIn(b.dataset.login));
+    $('#forgot').onclick = e => { e.preventDefault(); toast('Demo: in the live system this emails a password-reset link.'); };
+    $('#loginForm').onsubmit = e => {
+      e.preventDefault(); const f = e.target; const em = f.email.value.trim().toLowerCase();
+      const u = db.users.find(x => emailOf(x).toLowerCase() === em);
+      if (!u || f.password.value !== 'demo') return toast('Email or password not recognised (demo password is "demo").', 'warn');
+      signIn(u.id);
+    };
+  }
+  function startPreview(cid) {
+    const u = clientUser(cid); if (!u) return toast('This client has no client login yet.', 'warn');
+    state.previewReturn = state.userId; localStorage.setItem('seh_preview', state.userId);
+    state.userId = u.id; localStorage.setItem('seh_user', u.id); state.projectId = 'all'; state.town = 'all'; location.hash = '#/client';
+  }
+  function endPreview() {
+    const back = state.previewReturn || 'u1'; state.previewReturn = ''; localStorage.removeItem('seh_preview');
+    state.userId = back; localStorage.setItem('seh_user', back); state.projectId = 'all'; location.hash = '#/clientview';
+  }
+
+  // ---------- Client view (Lizelle previews what each client sees) ----------
+  function clientViewPage() {
+    return `<div class="page-head"><div><h1>Client view</h1><div class="muted">What each client sees when they sign in: a read-only home page for their projects, the weekly report, high-risk items and downloads. Personal details of community members are hidden and items waiting for your review are not shown.</div></div></div>
+      <div class="cv-grid">${db.clients.map(c => { const u = clientUser(c.id); const ps = db.projects.filter(p => p.clientId === c.id);
+        const open = ps.reduce((n, p) => n + db.records.grievance.filter(r => r.projectId === p.id && !isClosed(r) && r.status !== 'Pending review').length, 0);
+        return `<section class="card cv-card"><div class="cv-top" style="background:${esc(c.colour)}"><div class="cv-logo">${esc(c.short.split(' ').map(w => w[0]).join('').slice(0, 2))}</div><div><b>${esc(c.name)}</b><div class="small">${ps.map(p => esc(p.name)).join(' · ')}</div></div></div>
+          <div class="cv-body"><div class="small"><b>Client login:</b> ${u ? `<span class="mono">${esc(emailOf(u))}</span>` : '<span class="muted">none yet</span>'}</div>
+            <div class="small"><b>Weekly report:</b> ${ps.map(p => esc(tplOf(p).name)).join(', ')}</div>
+            <div class="small"><b>Open grievances they can see:</b> ${open}</div>
+            <div class="actions mt"><button class="btn primary" data-preview="${c.id}">👁️ Open client view</button></div></div></section>`; }).join('')}</div>
+      <section class="card"><h3>What clients can and can't do</h3><div class="grid-2col small">
+        <div><b>Can</b><ul class="tick"><li>See their own projects only</li><li>Dashboard, registers and the weekly report</li><li>Download registers (Excel/CSV/PDF) and the weekly report</li><li>Request a meeting with the SEM</li></ul></div>
+        <div><b>Can't</b><ul class="cross"><li>See other clients' projects</li><li>See names and phone numbers of community members</li><li>See items still waiting for SEM review</li><li>Edit or capture anything</li></ul></div></div></section>`;
+  }
+  function bindClientView() { $$('[data-preview]').forEach(b => b.onclick = () => startPreview(b.dataset.preview)); }
+
+  // ---------- Client home (what a client sees after signing in) ----------
+  function clientHome() {
+    const c = client(me().clientId); const ps = scopeProjects(); const all = visibleProjects();
+    const rp = ps.length === 1 ? ps[0] : (all.find(p => p.id === state.clientReportProject) || all[0]);
+    const weeks = Array.from({ length: 6 }, (_, i) => addD(today(), -7 * i));
+    const to = state.clientWeekTo && weeks.includes(state.clientWeekTo) ? state.clientWeekTo : weeks[0]; const from = addD(to, -7);
+    const { table, empty } = reportTable(rp, from, to, false);
+    // KPIs over the selected project(s)
+    const last30 = addD(today(), -30);
+    const eng30 = scoped('engagement').filter(r => recDate('engagement', r) >= last30).length;
+    const grv = scoped('grievance'); const gOpen = grv.filter(r => !isClosed(r)); const gOver = gOpen.filter(r => grvMetrics(r).overdue);
+    const resolved = grv.filter(r => r.dateResolved && r.dateReported);
+    const avgRes = resolved.length ? Math.round(resolved.reduce((a, r) => a + daysBetween(r.dateReported, r.dateResolved), 0) / resolved.length) : '–';
+    const ackd = grv.filter(r => r.dateAck); const ackOk = ackd.filter(r => daysBetween(r.dateReported, r.dateAck) <= (project(r.projectId).ackDays || 7)).length;
+    const hc = latestHeadcount(); const proc = scoped('procurement'); const procTotal = proc.reduce((a, r) => a + (+r.value || 0), 0);
+    const ym = today().slice(0, 4); const procYear = proc.filter(r => (r.month || '').startsWith(ym)).reduce((a, r) => a + (+r.value || 0), 0);
+    const smmeN = scoped('smme').filter(s => s.status === 'Verified').length;
+    const reqOpen = scoped('request').filter(r => !isClosed(r)).length;
+    // needs attention: escalated / critical / high / overdue
+    const att = [];
+    REPORT_REGS.forEach(reg => scoped(reg).filter(r => !isClosed(r)).forEach(r => {
+      const x = sla(reg, r); const hot = r.status === 'Escalated' || ['Critical', 'High'].includes(r.riskLevel) || (x && x.state === 'overdue');
+      if (hot) att.push({ reg, r, x, p: project(r.projectId), rank: (r.riskLevel === 'Critical' || r.status === 'Escalated' ? 0 : r.riskLevel === 'High' ? 1 : 2) });
+    }));
+    att.sort((a, b) => a.rank - b.rank || recDate(b.reg, b.r).localeCompare(recDate(a.reg, a.r)));
+    const statusCounts = ['Open', 'In progress', 'Escalated', 'Closed'].map(st => [st, grv.filter(r => r.status === st).length]);
+    const maxSt = Math.max(1, ...statusCounts.map(x => x[1]));
+    const kpi = (label, value, sub, cls = '') => `<div class="kpi ${cls}"><div class="kpi-label">${label}</div><div class="kpi-value">${value}</div><div class="kpi-sub">${sub}</div></div>`;
+    return `
+      <section class="client-hero" style="--cc:${esc(c.colour)}">
+        <div><div class="small hero-k">Client portal</div><h1>Welcome, ${esc(c.name)}</h1>
+          <div class="hero-sub">Stakeholder engagement on your projects, managed by Coombs Consulting. Updated ${fmtDate(today())}.</div></div>
+        <div class="chips"><button class="chip ${state.projectId === 'all' ? 'on' : ''}" data-cp="all">All projects</button>${all.map(p => `<button class="chip ${state.projectId === p.id ? 'on' : ''}" data-cp="${p.id}">${esc(p.name)}</button>`).join('')}</div>
+      </section>
+      <div class="kpis client-kpis">
+        ${kpi('Engagements', eng30, 'last 30 days')}
+        ${kpi('Open grievances', gOpen.length, gOver.length ? `<span class="bad">${gOver.length} overdue</span>` : 'none overdue', gOver.length ? 'warn' : '')}
+        ${kpi('Avg days to resolve', avgRes, `${ackd.length ? Math.round(ackOk / ackd.length * 100) : 0}% acknowledged on time`)}
+        ${kpi('Local workers', hc.local, hc.month ? `${fmtDate(hc.month)}${hc.women ? ' · ' + Math.round(hc.women / hc.local * 100) + '% women · ' + Math.round(hc.youth / hc.local * 100) + '% youth' : ''}` : 'no returns yet')}
+        ${kpi('Local procurement', money(procYear), `${ym} to date · ${money(procTotal)} all time`)}
+        ${kpi('Local SMMEs on supplier list', smmeN, reqOpen + ' community requests open')}
+      </div>
+      <section class="card attention"><h3>⚠️ Needs your attention <span class="muted">(${att.length})</span></h3>
+        ${att.length ? att.slice(0, 8).map(({ reg, r, x, p }) => `<div class="att-item ${r.riskLevel === 'Critical' || r.status === 'Escalated' ? 'crit' : ''}">
+          <div class="att-head"><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${r.riskLevel ? ` <span class="pill ${['Critical', 'High'].includes(r.riskLevel) ? 'st-escalated' : 'st-due-soon'}">${esc(r.riskLevel)} risk</span>` : ''}${x && x.state === 'overdue' ? ` <span class="pill st-escalated">${esc(x.label)}</span>` : ''}
+            <span class="muted small">${esc(areaFor(reg, r, p))}${all.length > 1 ? ' · ' + esc(p.name) : ''} · ${esc(r.town || '')}</span></div>
+          <div class="att-text">${esc(reportText(reg, r))}</div>
+          ${r.risks || r.actions ? `<div class="att-meta small">${r.risks ? `<span><b>Risk:</b> ${esc(r.risks)}</span>` : ''}${r.actions ? `<span><b>Next:</b> ${esc(r.actions)}</span>` : ''}</div>` : ''}
+        </div>`).join('') + (att.length > 8 ? `<div class="small muted mt">${att.length - 8} more in the registers.</div>` : '') : '<div class="empty">Nothing high-risk or overdue right now.</div>'}
+      </section>
+      <section class="card report-card"><div class="rep-head"><h3>📄 Weekly report – ${esc(rp.name)}</h3>
+          <div class="actions">${all.length > 1 && ps.length !== 1 ? `<select id="crProj">${all.map(p => `<option value="${p.id}" ${p.id === rp.id ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}
+            <select id="crWeek">${weeks.map(w => `<option value="${w}" ${w === to ? 'selected' : ''}>Week to ${fmtDate(w)}</option>`).join('')}</select>
+            <button class="btn" id="crPdf">🖨 PDF</button><button class="btn primary" id="crXlsx">⬇ Excel</button></div></div>
+        ${table}${empty.length ? `<div class="muted small mt">No items this week under: ${empty.map(esc).join(', ')}.</div>` : ''}
+      </section>
+      <div class="grid2">
+        <section class="card"><h3>Grievances</h3>
+          ${statusCounts.map(([st, n]) => `<div class="bar-row"><span>${st}</span><div class="bar"><i class="${statusClass(st)}" style="width:${n / maxSt * 100}%"></i></div><b>${n}</b></div>`).join('')}
+          <div class="small muted mt">Targets: acknowledge within ${ps[0].ackDays} days, resolve within ${ps[0].resolveDays} days.</div></section>
+        <section class="card"><h3>Downloads</h3>
+          <div class="dl-list"><button class="btn" data-cdl="all">⬇ All registers (Excel)</button><button class="btn" id="crXlsx2">⬇ This week's report (Excel)</button>
+            <a class="btn" href="#/registers">🗂️ Browse registers</a><a class="btn" href="#/dashboard">📊 Full dashboard</a></div>
+          <div class="small muted mt">Downloads hide personal details of community members.</div></section>
+      </div>
+      <section class="card contact"><div><h3>Your stakeholder engagement manager</h3><div><b>Lizelle</b> · Coombs Consulting · <span class="mono">${esc(emailOf(db.users[0]))}</span></div></div>
+        <button class="btn primary" id="crMeet">📅 Request a meeting</button></section>
+      <div class="small muted center">Personal details of community members are hidden to protect their privacy (POPIA). Items waiting for SEM review are not shown.</div>`;
+  }
+  function bindClientHome() {
+    $$('[data-cp]').forEach(b => b.onclick = () => { state.projectId = b.dataset.cp; route(); });
+    const cp = $('#crProj'); if (cp) cp.onchange = e => { state.clientReportProject = e.target.value; route(); };
+    $('#crWeek').onchange = e => { state.clientWeekTo = e.target.value; route(); };
+    const cur = () => { const ps = scopeProjects(); const all = visibleProjects(); const p = ps.length === 1 ? ps[0] : (all.find(x => x.id === state.clientReportProject) || all[0]);
+      const to = $('#crWeek').value; return [p, addD(to, -7), to]; };
+    $('#crXlsx').onclick = () => reportXlsx(...cur()); $('#crXlsx2').onclick = () => reportXlsx(...cur());
+    $('#crPdf').onclick = printReport;
+    $$('[data-cdl]').forEach(b => b.onclick = () => download('engagement', 'all'));
+    $('#crMeet').onclick = () => toast('Demo: in the live system this sends Lizelle a meeting request.');
   }
 
   // ---------- Alerts ----------
