@@ -192,3 +192,4 @@ details.access td:first-child { white-space: nowrap; }
 .client-report thead .hd th.noprint { background: transparent; border: 0; }
 .linkrow { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid #f1f5f9; }
 @media print { #printArea .client-report, #printArea table { font-size: 9px; } #printArea th { background: #17365D !important; color: #fff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
+.tbl td .cl { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; max-width: 420px; }

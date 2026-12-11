@@ -2,7 +2,7 @@
    PROTOTYPE: all data lives in this browser's localStorage. All people, businesses
    and records are fictional demo data generated below. */
 
-const STORE_KEY = 'seh_prototype_v3';
+const STORE_KEY = 'seh_prototype_v4_real';
 
 /* Who may submit each form. 'admin' (the SEM) can always submit everything. */
 const SUBMIT_ROLES = [['clo', 'CLO'], ['contractor', 'Site contractor'], ['public', 'Public / stakeholders']];
@@ -121,7 +121,7 @@ const REGISTERS = {
       { key: 'category', label: 'Type of request', type: 'select', options: REQUEST_CATEGORIES, required: true, table: true, public: true },
       { key: 'description', label: 'What do you need?', type: 'textarea', required: true, table: true, public: true },
       { key: 'amount', label: 'Amount requested (R)', type: 'number', table: true, public: true },
-      { key: 'actions', label: 'Actions taken', type: 'textarea' },
+      { key: 'actionsTaken', label: 'Actions taken', type: 'textarea' },
       { key: 'dateClosed', label: 'Date closed', type: 'date' },
       { key: 'evidence', label: 'Application / evidence (photo)', type: 'photo', public: true, publicLabel: 'Photo of letter (optional)' }
     ]
@@ -200,227 +200,30 @@ function isoDate(d) { return d.toISOString().slice(0, 10); }
 function addDays(iso, n) { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return isoDate(d); }
 
 function buildSeed() {
-  const R = rng(42);
-  const pick = a => a[Math.floor(R() * a.length)];
-  const int = (a, b) => a + Math.floor(R() * (b - a + 1));
+  /* Real Notsi PV data (js/realdata.js) – names removed, see README. */
   const today = isoDate(new Date());
-
-  const clients = [
-    { id: 'c1', name: 'Demo Solar Developer (Pty) Ltd', short: 'Demo Solar', colour: '#0f766e' },
-    { id: 'c2', name: 'Demo Wind Energy Co.', short: 'Demo Wind', colour: '#7c3aed' }
-  ];
-  const projects = [
-    { id: 'p1', clientId: 'c1', name: 'Notsi PV', code: 'NOT', start: '2026-05-01',
-      towns: [{ name: 'Dealesville', code: 'DV' }, { name: 'Boshof', code: 'BO' }, { name: 'Hertzogville', code: 'HZ' }],
-      contractors: ['Contractor A (EPC)', 'Contractor B (Civils)', 'Contractor C (Electrical)', 'Contractor D (Security)', 'Contractor E (Transport)'],
-      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), access: clone(DEFAULT_ACCESS) },
-    { id: 'p2', clientId: 'c1', name: 'Boshof BESS', code: 'BBS', start: '2026-08-01',
-      towns: [{ name: 'Boshof', code: 'BO' }, { name: 'Dealesville', code: 'DV' }],
-      contractors: ['Contractor A (EPC)', 'Contractor F (Battery systems)'],
-      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), access: clone(DEFAULT_ACCESS) },
-    { id: 'p3', clientId: 'c2', name: 'Karee Wind Farm', code: 'KWF', start: '2026-06-01',
-      towns: [{ name: 'Loeriesfontein', code: 'LF' }, { name: 'Brandvlei', code: 'BV' }],
-      contractors: ['Contractor G (Turbines)', 'Contractor H (Roads)', 'Contractor I (Catering)'],
-      sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), ackDays: 5, resolveDays: 21, access: clone(DEFAULT_ACCESS),
-      escalation: [{ days: 3, to: 'CLO' }, { days: 5, to: 'Lizelle (SEM)' }, { days: 21, to: 'Client manager' }] }
-  ];
-  projects[0].report = { ...clone(DEFAULT_REPORT), name: 'Anthem weekly feedback report', title: 'Notsi PV – Stakeholder Engagement: Anthem bi-weekly feedback meeting',
-    note: 'NOTE: SEM online dashboard planned for 2027; improved data capture and real-time client reporting.' };
-  projects[1].report = { ...clone(DEFAULT_REPORT), name: 'Demo Solar monthly report', title: 'Boshof BESS – Stakeholder Engagement monthly summary' };
-  projects[2].report = { ...clone(DEFAULT_REPORT), name: 'Demo Wind fortnightly report', title: 'Karee Wind Farm – Community & stakeholder update',
-    areas: ['EMPLOYMENT', 'PROCUREMENT', 'COMMUNITY & STAKEHOLDERS', 'GRIEVANCES', 'CSI'],
-    registerArea: { grievance: 'GRIEVANCES', request: 'CSI', employment: 'EMPLOYMENT', procurement: 'PROCUREMENT' },
-    sepArea: { JOB: 'EMPLOYMENT', CCF: 'EMPLOYMENT', SMM: 'PROCUREMENT', GRV: 'GRIEVANCES', CSR: 'CSI', SRM: 'CSI' } };
-  projects[2].access.procurement = ['clo', 'contractor']; // example: this client lets CLOs log procurement too
-
+  const M = REAL_DATA.meta;
+  const clients = [{ id: 'c1', name: 'Anthem', short: 'Anthem', colour: '#17365d' }];
+  const projects = [{
+    id: 'p1', clientId: 'c1', name: 'Notsi PV', code: 'NOT', start: M.start,
+    towns: [{ name: 'Dealesville', code: 'DV' }, { name: 'Boshof', code: 'BH' }, { name: 'Hertzogville', code: 'HV' }, { name: 'Bloemfontein', code: 'BL' }, { name: 'Other', code: 'OT' }],
+    contractors: M.contractors, returnContractors: M.returnContractors, returnsStart: M.returnsStart,
+    sep: SEP_DEFAULT, ...clone(DEFAULT_SLA), access: clone(DEFAULT_ACCESS),
+    report: { ...clone(DEFAULT_REPORT), name: 'Anthem weekly feedback report', title: 'Notsi PV – Stakeholder Engagement: Anthem bi-weekly feedback meeting',
+      note: 'NOTE: SEM online dashboard planned for 2027; improved data capture and real-time client reporting.' }
+  }];
   const users = [
     { id: 'u1', name: 'Lizelle', title: 'SEM (admin)', role: 'admin' },
-    { id: 'u2', name: 'Thabo', title: 'CLO – Dealesville & Boshof', role: 'clo', projectIds: ['p1'], towns: ['Dealesville', 'Boshof'] },
-    { id: 'u3', name: 'Lerato', title: 'CLO – Hertzogville & Boshof BESS', role: 'clo', projectIds: ['p1', 'p2'], towns: ['Hertzogville', 'Boshof'] },
-    { id: 'u4', name: 'Site rep', title: 'Contractor A (EPC)', role: 'contractor', projectIds: ['p1', 'p2'], contractor: 'Contractor A (EPC)' },
-    { id: 'u5', name: 'Site rep', title: 'Contractor D (Security)', role: 'contractor', projectIds: ['p1'], contractor: 'Contractor D (Security)' },
-    { id: 'u6', name: 'Client', title: 'Demo Solar (read-only)', role: 'client', clientId: 'c1' },
-    { id: 'u7', name: 'Client', title: 'Demo Wind (read-only)', role: 'client', clientId: 'c2' },
+    { id: 'u2', name: 'CLO', title: 'Dealesville', role: 'clo', projectIds: ['p1'], towns: ['Dealesville', 'Other', 'Bloemfontein'] },
+    { id: 'u3', name: 'CLO', title: 'Boshof', role: 'clo', projectIds: ['p1'], towns: ['Boshof'] },
+    { id: 'u4', name: 'CLO', title: 'Hertzogville', role: 'clo', projectIds: ['p1'], towns: ['Hertzogville'] },
+    { id: 'u5', name: 'Site rep', title: 'Venleo', role: 'contractor', projectIds: ['p1'], contractor: 'Venleo' },
+    { id: 'u6', name: 'Site rep', title: 'Boldpal', role: 'contractor', projectIds: ['p1'], contractor: 'Boldpal' },
+    { id: 'u7', name: 'Client', title: 'Anthem (read-only)', role: 'client', clientId: 'c1' },
     { id: 'u8', name: 'Stakeholder', title: 'public form', role: 'public' }
   ];
-
-  const records = { engagement: [], grievance: [], request: [], employment: [], procurement: [], headcount: [], smme: [] };
+  const records = clone(REAL_DATA.records);
   const counters = {};
-  const nextRef = (proj, reg, townCode) => {
-    const k = proj.id + reg; counters[k] = (counters[k] || 0) + 1;
-    return `${proj.code}-${REGISTERS[reg].code}-${townCode}-${String(counters[k]).padStart(3, '0')}`;
-  };
-  let uid = 1;
-  const add = (reg, proj, town, rec, source = 'CLO') => {
-    records[reg].push({ id: 'r' + (uid++), projectId: proj ? proj.id : null, ref: nextRef(proj || projects[0], reg, town.code),
-      source, createdAt: rec._created || today, ...rec, _created: undefined });
-  };
-
-  const firstNames = ['Thabo', 'Lerato', 'Kgomotso', 'Pule', 'Dineo', 'Tumelo', 'Boitumelo', 'Neo', 'Mpho', 'Karabo', 'Refilwe', 'Sipho', 'Anele', 'Johan', 'Elna', 'Pieter'];
-  const lastNames = ['Molefe', 'Mokoena', 'Seleka', 'Motaung', 'Khumalo', 'Tau', 'Nkosi', 'Mahlangu', 'van Wyk', 'Botha', 'Sello', 'Moloi'];
-  const person = () => pick(firstNames) + ' ' + pick(lastNames);
-  const bizPre = ['Kgotso', 'Tshepo', 'Re a Gola', 'Bokamoso', 'Masego', 'Pula', 'Thuso', 'Karoo', 'Lesedi', 'Itumeleng', 'Ditlou', 'Vaal'];
-  const bizSuf = { Construction: 'Builders', Transport: 'Taxi Services', Catering: 'Catering', Cleaning: 'Cleaning Services', Security: 'Security', Accommodation: 'Guest House', 'Retail / supply': 'Trading', 'Plant hire': 'Plant Hire', Other: 'Enterprises' };
-
-  // SMMEs (practice-wide)
-  const smmeNames = new Set();
-  for (let i = 0; i < 38; i++) {
-    const proj = i < 30 ? (i % 4 === 3 ? projects[1] : projects[0]) : projects[2];
-    const town = pick(proj.towns); const sector = pick(SECTORS);
-    let name; do { name = pick(bizPre) + ' ' + bizSuf[sector]; } while (smmeNames.has(name) && smmeNames.size < 90);
-    if (smmeNames.has(name)) name += ' ' + (i + 1); smmeNames.add(name);
-    const created = addDays(proj.start, int(0, 190));
-    add('smme', proj, town, { _created: created, businessName: name, owner: person(), phone: '07' + int(10000000, 99999999),
-      town: town.name, sector, services: sector + ' services for local projects', employees: int(1, 12),
-      womenOwned: R() < 0.45 ? 'Yes' : 'No', youthOwned: R() < 0.4 ? 'Yes' : 'No', cipc: R() < 0.6 ? '2019/' + int(100000, 999999) + '/07' : '',
-      status: i > 34 ? 'Pending review' : 'Closed', statusLabelOverride: true }, i > 34 ? 'Stakeholder' : 'CLO');
-  }
-  records.smme.forEach(s => { if (s.status === 'Closed') s.status = 'Verified'; delete s.statusLabelOverride; });
-  const verifiedSmme = records.smme.filter(s => s.status === 'Verified');
-
-  const stakeholderSets = ['Local Municipality – councillors', 'Ward committee', 'Community members (open meeting)', 'Local SMMEs', 'Youth forum members',
-    'Women’s forum', 'Traditional / community leaders', 'Contractor site managers', 'Directly affected landowner', 'Local police & emergency services', 'School principals'];
-  const outcomeText = {
-    CPI: 'Project progress shared; community asked about job opportunities and timelines.',
-    CCF: 'Contractors reported local hiring figures; agreed on transport for local workers.',
-    HSE: 'Dust and speed-limit awareness session held; road crossing points explained.',
-    JOB: 'Recruitment process explained; CVs collected and database registration assisted.',
-    WKA: 'Walkabout in town; informal concerns noted about truck traffic.',
-    PLC: 'PLC meeting held; minutes and attendance register signed.',
-    SMM: 'SMME workshop on supplier registration and compliance documents.',
-    MUN: 'Municipal engagement on procurement process and local SMME protection.',
-    VUL: 'Focus group with the victim empowerment centre and disability centre.',
-    CSE: 'Community enquiry answered by the CLO.',
-    SRM: 'Community outreach: donations delivered to the eldercare centre.',
-    WEF: 'Women’s forum discussed employment of women on site.',
-    YEF: 'Youth forum on learnerships and skills programmes.',
-    GRV: 'Grievance resolution meeting held with complainant and contractor.',
-
-    MON: 'Joint site monitoring visit with community representatives.'
-  };
-  const sepWeights = ['WKA', 'WKA', 'WKA', 'WKA', 'CPI', 'CPI', 'CCF', 'HSE', 'JOB', 'JOB', 'PLC', 'SMM', 'MUN', 'VUL', 'WEF', 'YEF', 'GRV', 'CSE', 'MON', 'SRM'];
-
-  projects.forEach((proj, pi) => {
-    const months = Math.max(1, Math.round((new Date(today) - new Date(proj.start)) / (30 * 864e5)));
-    const nEng = [95, 30, 45][pi], nGrv = [14, 4, 7][pi], nReq = [16, 4, 6][pi], nEmp = [24, 6, 10][pi], nProc = [26, 6, 12][pi];
-    const span = Math.round((new Date(today) - new Date(proj.start)) / 864e5);
-    for (let i = 0; i < nEng; i++) {
-      const code = pick(sepWeights); const sep = proj.sep.find(s => s.code === code); const town = pick(proj.towns);
-      const date = addDays(proj.start, int(0, span));
-      const closed = date < addDays(today, -21) || R() < 0.5;
-      add('engagement', proj, town, { _created: date, date, town: town.name, sep: sep.code + ' – ' + sep.name,
-        stakeholders: code === 'WKA' ? 'Community members (walkabout)' : pick(stakeholderSets), attendees: code === 'WKA' ? int(3, 15) : int(6, 60),
-        outcomes: outcomeText[code] || 'Engagement held and recorded.', nextSteps: R() < 0.5 ? 'Feedback at next community meeting.' : '',
-        owner: 'CLO ' + town.name, status: closed ? 'Closed' : pick(['Open', 'In progress']) });
-    }
-    for (let i = 0; i < nGrv; i++) {
-      const town = pick(proj.towns); const rep = addDays(proj.start, int(10, span));
-      const ack = R() < 0.85 ? addDays(rep, int(0, proj.ackDays + 3)) : '';
-      const old = rep < addDays(today, -40);
-      const status = old && R() < 0.85 ? 'Closed' : pick(['Open', 'In progress', 'Escalated', 'Closed']);
-      const anon = R() < 0.25;
-      const cat = pick(GRIEVANCE_CATEGORIES);
-      const natures = {
-        'Employment / labour': 'Workers report unhappiness with wage rates and payment dates.',
-        'Procurement': 'Local business says it was not given a chance to quote.',
-        'Safety': 'Trucks speeding through town near the school.',
-        'Environment / dust / noise': 'Dust from site road affecting nearby houses.',
-        'Conduct of staff': 'Complaint about the behaviour of a security guard.',
-        'Land / access': 'Farm gate left open by contractor vehicles.',
-        'Other': 'General concern about project communication.'
-      };
-      add('grievance', proj, town, { _created: rep, town: town.name, complainant: anon ? '' : (R() < 0.5 ? 'Community group' : person()),
-        phone: anon ? '' : '07' + int(10000000, 99999999), category: cat, nature: natures[cat], dateOccurred: addDays(rep, -int(0, 4)), dateReported: rep,
-        lodged: pick(LODGED_CHANNELS), dateAck: ack, resolution: status === 'Closed' ? 'Resolved in meeting with complainant and contractor; outcome accepted.' : 'Investigation under way with contractor.',
-        dateResolved: status === 'Closed' ? addDays(rep, int(3, proj.resolveDays + 15)) : '', status }, anon ? 'Stakeholder' : pick(['CLO', 'CLO', 'Stakeholder']));
-    }
-    const reqDesc = ['NPO request to support a youth sports day', 'School request for help with stationery', 'Crèche request for a donation of building materials',
-      'Church request for sponsorship of a community event', 'Clinic garden project funding proposal', 'Old-age home request for blankets'];
-    for (let i = 0; i < nReq; i++) {
-      const town = pick(proj.towns); const d = addDays(proj.start, int(10, span)); const closed = d < addDays(today, -45) && R() < 0.8;
-      add('request', proj, town, { _created: d, dateReceived: d, town: town.name, requester: pick(['Bokamoso NPO', 'Ikageng Primary School', 'Thusong Crèche', 'Lesedi Youth Club', 'Masego Old Age Home', 'Tshwaraganang Church']),
-        phone: '07' + int(10000000, 99999999), category: pick(REQUEST_CATEGORIES), description: pick(reqDesc), amount: int(2, 60) * 1000,
-        actions: closed ? 'Reviewed by SEM; response sent via CLO.' : 'Submitted to SEM for review.', dateClosed: closed ? addDays(d, int(10, 40)) : '',
-        status: closed ? 'Closed' : pick(['Open', 'In progress', 'Escalated']) }, R() < 0.4 ? 'Stakeholder' : 'CLO');
-    }
-    const issues = ['Community asked when the next recruitment round opens.', 'Concern that non-local workers are being hired for general labour.',
-      'Transport for local workers not arriving on time.', 'Request for more women to be employed on site.', 'Questions about contract end dates for general workers.'];
-    for (let i = 0; i < nEmp; i++) {
-      const town = pick(proj.towns); const d = addDays(proj.start, int(5, span));
-      add('employment', proj, town, { _created: d, date: d, town: town.name, contractor: pick(proj.contractors), issue: pick(issues), owner: 'CLO ' + town.name,
-        nextSteps: 'Raise at next Contractors Consultative Forum.', status: d < addDays(today, -30) ? 'Closed' : pick(['Open', 'In progress', 'Closed']) });
-    }
-    const goods = ['Road sign installation', 'Taxi transport for workers', 'Catering for site staff', 'Fencing materials', 'Cleaning of site offices', 'Security guards', 'Plant hire – TLB', 'Accommodation for staff'];
-    for (let i = 0; i < nProc; i++) {
-      const town = pick(proj.towns); const d = addDays(proj.start, int(20, span)); const sm = pick(verifiedSmme);
-      add('procurement', proj, town, { _created: d, month: d.slice(0, 7), town: town.name, contractor: pick(proj.contractors), smme: sm.businessName,
-        goods: pick(goods), value: int(8, 400) * 1000, comments: '', status: R() < 0.8 ? 'Closed' : 'In progress' });
-    }
-    // monthly contractor returns
-    const curMonth = today.slice(0, 7);
-    for (let m = 0; m < months + 1; m++) {
-      const dm = new Date(proj.start + 'T00:00:00Z'); dm.setUTCMonth(dm.getUTCMonth() + m);
-      const mon = isoDate(dm).slice(0, 7);
-      if (mon >= curMonth) break; // current month's return not yet due
-      const lastMonth = (() => { const d = new Date(curMonth + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - 1); return isoDate(d).slice(0, 7); })();
-      proj.contractors.forEach((c, ci) => {
-        if (mon === lastMonth && ((pi === 0 && ci === 3) || (pi === 2 && ci === 2))) return; // late returns, to show the flag
-        if (mon === lastMonth && pi === 0 && ci === 1) { /* submitted, waiting for review */ }
-        const town = proj.towns[ci % proj.towns.length];
-        const local = Math.max(0, Math.round((ci === 0 ? 40 : 12) * Math.min(1, (m + 1) / 4) + int(-3, 6)));
-        add('headcount', proj, town, { _created: mon + '-28', month: mon, contractor: c, town: town.name, local, nonLocal: int(2, ci === 0 ? 25 : 8),
-          women: Math.round(local * (0.2 + R() * 0.2)), youth: Math.round(local * (0.4 + R() * 0.25)), localSpend: int(20, 300) * 1000,
-          status: mon === lastMonth && pi === 0 && ci === 1 ? 'Pending review' : 'Closed' }, 'Contractor');
-      });
-    }
-  });
-
-  // a few pending stakeholder submissions for the review queue
-  const p1 = projects[0];
-  add('grievance', p1, p1.towns[2], { town: 'Hertzogville', complainant: '', phone: '', category: 'Environment / dust / noise', nature: 'Dust from the trucks is covering our washing and the spaza shop every day.',
-    dateOccurred: addDays(today, -2), dateReported: today, lodged: 'Stakeholder form (phone)', status: 'Pending review' }, 'Stakeholder');
-  add('request', p1, p1.towns[0], { dateReceived: addDays(today, -1), town: 'Dealesville', requester: 'Re a Gola Soccer Club', phone: '0721234567', category: 'Sponsorship',
-    description: 'Kit and transport for the under-15 team to play in the district league.', amount: 15000, status: 'Pending review' }, 'Stakeholder');
-
-  add('grievance', p1, p1.towns[0], { town: 'Dealesville', complainant: 'Kgomotso Seleka', phone: '0731112233', category: 'Employment / labour',
-    nature: 'Says he was promised a general worker position and then replaced by someone from outside town.', dateOccurred: addDays(today, -29), dateReported: addDays(today, -28),
-    lodged: 'CLO in person', dateAck: addDays(today, -27), resolution: 'Meeting with Contractor B arranged.', status: 'In progress' }, 'CLO');
-  add('grievance', p1, p1.towns[1], { town: 'Boshof', complainant: 'Boshof taxi association', phone: '0824445566', category: 'Safety',
-    nature: 'Abnormal load trucks blocking the taxi rank in the mornings.', dateOccurred: addDays(today, -6), dateReported: addDays(today, -5),
-    lodged: 'Phone call / WhatsApp', status: 'Open' }, 'CLO');
-  add('employment', p1, p1.towns[0], { date: addDays(today, -12), town: 'Dealesville', contractor: 'Contractor A (EPC)', issue: 'Workers ask for payslips to be issued on time.',
-    owner: 'Contractor A HR', nextSteps: 'Contractor to confirm payslip dates.', status: 'Open' }, 'Contractor');
-  add('procurement', p1, p1.towns[0], { month: today.slice(0, 7), town: 'Dealesville', contractor: 'Contractor A (EPC)', smme: verifiedSmme[0].businessName,
-    goods: 'Catering for site induction', value: 18500, comments: '', status: 'Pending review' }, 'Contractor');
-
-  // Items written up for this week's client report (fictional, modelled on a real weekly report)
-  const wk = n => addDays(today, -n);
-  const sepOf = c => { const x = p1.sep.find(s => s.code === c); return x.code + ' – ' + x.name; };
-  add('employment', p1, p1.towns[0], { date: wk(9), town: 'Dealesville', contractor: 'Contractor B (Civils)', issue: 'Subcontractors recruiting labour through SMMEs, bypassing the agreed local recruitment desk.',
-    owner: 'SEM', status: 'Open', progress: 'Recruitment desk reports recruitment bypass and alleged poaching of workers after onboarding.', risks: 'Labour unrest; inconsistent wages and benefits; duplicated onboarding costs.',
-    outstanding: 'Evidence of specific cases; compliance across 26 SMMEs.', actions: 'Recruitment desk to document cases and audit SMMEs; EPC to enforce site instruction.', riskLevel: 'High', lastUpdated: wk(1) }, 'CLO');
-  add('employment', p1, p1.towns[1], { date: wk(20), town: 'Boshof', contractor: 'Contractor E (Transport)', issue: 'Worker transport from Boshof: taxi compliance checks disputed.',
-    owner: 'CLO Boshof', status: 'In progress', progress: 'Boshof recruitment under way (20+ employed); daily taxi transport in place.', risks: 'Transport not reaching site on time.',
-    outstanding: 'Passenger numbers and taxi compliance not verified.', actions: 'CLO and HSE to verify and resolve outstanding transport issues.', riskLevel: 'Medium', lastUpdated: wk(3) }, 'CLO');
-  add('grievance', p1, p1.towns[2], { town: 'Hertzogville', complainant: 'Farm owner (S322 road)', phone: '0825550101', category: 'Environment / dust / noise',
-    nature: 'Dust from construction traffic on the gravel road affecting crops and the farmhouse.', dateOccurred: wk(12), dateReported: wk(11), lodged: 'Letter / email', dateAck: wk(10),
-    status: 'Escalated', reportArea: 'CONSTRUCTION IMPACTS', riskLevel: 'Critical', lastUpdated: wk(3),
-    progress: 'Dust complaint escalated; daily watering on non-rainy days instructed. Further complaint received.', risks: 'Critical regulatory, health, environmental and reputational risks.',
-    outstanding: 'No verified dust suppression evidence or formal written reply.', actions: 'EPC/HSE to verify watering, issue formal response and corrective plan.' }, 'CLO');
-  add('grievance', p1, p1.towns[0], { town: 'Dealesville', complainant: 'Group of farmers', phone: '0825550102', category: 'Land / access',
-    nature: 'Road deteriorating under construction traffic; farmers threaten a damages claim.', dateOccurred: wk(25), dateReported: wk(24), lodged: 'Meeting', dateAck: wk(23),
-    status: 'Escalated', reportArea: 'CONSTRUCTION IMPACTS', riskLevel: 'High', lastUpdated: wk(1),
-    progress: 'Road grievance re-escalated; a farmer threatened a R5m claim if the road condition does not improve.', risks: 'Potential litigation, agricultural losses, road safety and construction disruption.',
-    outstanding: 'Road rehabilitation plan and written feedback.', actions: 'EPC to inspect road urgently and refer threatened claim to legal.' }, 'CLO');
-  add('engagement', p1, p1.towns[0], { date: wk(2), town: 'Dealesville', sep: sepOf('PLC'), stakeholders: 'PLC members', attendees: 14, outcomes: 'PLC structure and compliance reviewed.',
-    owner: 'SEM', status: 'Open', progress: 'PLC structure and compliance rectification planned for Q1 2027.', risks: 'Representation and governance gaps.', outstanding: 'PLC rectification before next meeting.',
-    actions: 'Complete corrective actions before the next PLC meeting.', lastUpdated: wk(2) });
-  add('engagement', p1, p1.towns[1], { date: wk(9), town: 'Boshof', sep: sepOf('SMM'), stakeholders: 'Local SMMEs', attendees: 177, outcomes: 'SMME Open Day: 177 participants, including 151 SMMEs.',
-    owner: 'SEM', status: 'Closed', clientReport: 'Include', progress: 'SMME Open Day: 177 participants, including 151 SMMEs (carry-forward highlight).', actions: 'Feedback survey results to be shared in January.' });
-  add('engagement', p1, p1.towns[1], { date: wk(4), town: 'Boshof', sep: sepOf('SRM'), stakeholders: 'Eldercare centre', attendees: 40, outcomes: 'Donations delivered to the eldercare centre.',
-    owner: 'SEM', status: 'Closed', progress: 'Community outreach – donations and support to the eldercare centre in Boshof.', outstanding: 'Will continue to support where possible.' });
-  add('engagement', p1, p1.towns[0], { date: wk(3), town: 'Dealesville', sep: sepOf('CON'), stakeholders: 'Local organisation', outcomes: 'Sensitive enquiry referred to the client.',
-    owner: 'Client', status: 'Escalated', clientReport: 'Include', progress: 'Sensitive enquiry remains with the client for review.', outstanding: 'Client response outstanding.', actions: 'Client to review and respond; handle confidentially.' });
-
-  return { version: 3, clients, projects, users, records, counters, createdAt: today };
+  Object.keys(records).forEach(k => { counters['p1' + k] = records[k].length; });
+  return { version: 4, real: true, clients, projects, users, records, counters, createdAt: today };
 }

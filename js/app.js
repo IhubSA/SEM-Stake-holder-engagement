@@ -121,10 +121,11 @@
   function returnStatus() {
     const u = me(), t = today(), out = [];
     scopeProjects().forEach(p => {
-      const cons = u.role === 'contractor' ? p.contractors.filter(c => c === u.contractor) : p.contractors;
+      const expected = p.returnContractors || p.contractors;
+      const cons = u.role === 'contractor' ? expected.filter(c => c === u.contractor) : expected;
       for (let k = 1; k <= 3; k++) {
         const d = new Date(t.slice(0, 7) + '-01T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - k); const mon = d.toISOString().slice(0, 7);
-        if (mon < p.start.slice(0, 7)) continue;
+        if (mon < p.start.slice(0, 7) || (p.returnsStart && mon < p.returnsStart)) continue;
         const nd = new Date(d); nd.setUTCMonth(nd.getUTCMonth() + 1); const due = nd.toISOString().slice(0, 8) + String(p.returnDueDay || 7).padStart(2, '0');
         cons.forEach(c => {
           const rec = db.records.headcount.find(r => r.projectId === p.id && r.contractor === c && r.month === mon);
@@ -181,7 +182,7 @@
     const projOpts = `<option value="all">All my projects (${vis.length})</option>` + vis.map(p => `<option value="${p.id}" ${p.id === state.projectId ? 'selected' : ''}>${esc(p.name)} · ${esc(client(p.clientId).short)}</option>`).join('');
     const nav = navItems().map(([k, ic, lb]) => `<a href="#/${k}" class="nav-item ${view === k ? 'active' : ''}"><span class="ic">${ic}</span><span>${lb}</span>${k === 'review' && pending ? `<b class="badge">${pending}</b>` : ''}${k === 'alerts' && recentAlerts ? `<b class="badge amber">${recentAlerts}</b>` : ''}</a>`).join('');
     return `
-      <div class="proto-banner">Prototype · demo data only, stored in this browser · <a href="#" data-act="reset">Reset demo data</a></div>
+      <div class="proto-banner">Prototype · real Notsi PV data to ${esc(REAL_DATA.meta.lastUpdated.replace('Last updated: ', ''))} with personal names removed · changes are stored in this browser only · <a href="#" data-act="reset">Reset demo data</a></div>
       <header class="topbar">
         <div class="brand"><div class="logo">SE</div><div><div class="brand-name">Stakeholder Engagement Hub</div><div class="brand-sub">Coombs Consulting prototype</div></div></div>
         <div class="top-controls">
@@ -304,7 +305,7 @@
         ${kpi('Open grievances', grvOpen.length, grvOver.length ? `<span class="bad">${grvOver.length} overdue</span>` : 'none overdue', grvOver.length ? 'warn' : '', '#/registers/grievance')}
         ${kpi('Avg days to resolve', avgRes || '–', resolved.length + ' grievances resolved', '', '#/registers/grievance')}
         ${kpi('Local procurement', money(proc), state.period === 'all' ? 'all time' : 'in period', '', '#/registers/procurement')}
-        ${kpi('Local workers', hc.local, hc.month ? `${fmtDate(hc.month)} · ${hc.local ? Math.round(hc.women / hc.local * 100) : 0}% women · ${hc.local ? Math.round(hc.youth / hc.local * 100) : 0}% youth` : 'no returns yet', '', '#/registers/headcount')}
+        ${kpi('Local workers', hc.local, hc.month ? `${fmtDate(hc.month)} · ${hc.women ? Math.round(hc.women / hc.local * 100) + '% women · ' + Math.round(hc.youth / hc.local * 100) + '% youth' : 'women / youth not reported'}` : 'no returns yet', '', '#/registers/headcount')}
         ${kpi('Registered SMMEs', smme.filter(s => s.status === 'Verified').length, smme.filter(s => s.status === 'Pending review').length + ' awaiting verification', '', '#/registers/smme')}
         ${kpi('Open CSI requests', reqOpen, 'funding, donations, sponsorship', '', '#/registers/request')}
         ${kpi('Open items', items.length, `<span class="bad">${nOver} overdue</span> · <span class="amber-t">${nSoon} due soon</span>`, nOver ? 'warn' : nSoon ? 'amber' : '', '#open')}
@@ -320,7 +321,7 @@
       </div>
       <section class="card" id="open"><h3>Open items <span class="muted">(${items.length})</span></h3>
         ${items.length ? `<div class="table-wrap"><table class="tbl"><thead><tr><th>Register</th><th>Reference</th>${scope.length > 1 ? '<th>Project</th>' : ''}<th>Date</th><th>Town</th><th>What it is</th><th>Status</th></tr></thead><tbody>${
-          items.slice(0, 25).map(({ reg, r }) => `<tr class="clickable" data-open="${reg}:${r.id}"><td>${REGISTERS[reg].icon} ${REGISTERS[reg].short}</td><td class="mono">${esc(r.ref)}</td>${scope.length > 1 ? `<td>${esc(project(r.projectId).name)}</td>` : ''}<td>${fmtDate(recDate(reg, r))}</td><td>${esc(r.town || '')}</td><td class="clip">${esc(summaryText(reg, r))}</td><td><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${slaPill(reg, r)}</td></tr>`).join('')
+          items.slice(0, 25).map(({ reg, r }) => `<tr class="clickable" data-open="${reg}:${r.id}"><td>${REGISTERS[reg].icon} ${REGISTERS[reg].short}</td><td class="mono">${esc(r.ref)}</td>${scope.length > 1 ? `<td>${esc(project(r.projectId).name)}</td>` : ''}<td>${fmtDate(recDate(reg, r))}</td><td>${esc(r.town || '')}</td><td class="clip"><div class="cl">${esc(summaryText(reg, r))}</div></td><td><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${slaPill(reg, r)}</td></tr>`).join('')
         }</tbody></table></div>${items.length > 25 ? `<div class="muted small mt">Showing 25 of ${items.length}. Open a register to see all.</div>` : ''}` : '<div class="empty">No open items 🎉</div>'}
       </section>
       ${state.role !== 'client' && (lateRets.length || soonRets.length) ? `<section class="card" id="returns"><h3>Contractor monthly returns – late or due soon</h3><div class="table-wrap"><table class="tbl"><thead><tr><th>Project</th><th>Contractor</th><th>Month</th><th>Due</th><th>Status</th></tr></thead><tbody>${
@@ -329,7 +330,7 @@
 
   function summaryText(reg, r) {
     return { engagement: r.sep + ' – ' + (r.outcomes || ''), grievance: r.category + ': ' + r.nature, request: r.requester + ': ' + r.description,
-      employment: r.issue, procurement: r.smme + ' – ' + r.goods + ' (' + money(r.value) + ')', headcount: r.contractor + ': ' + r.local + ' local', smme: r.businessName + ' – ' + r.sector }[reg] || '';
+      employment: r.issue, procurement: r.smme + ' – ' + r.goods + (r.value === '' || r.value == null ? ' (value not reported)' : ' (' + money(r.value) + ')'), headcount: r.contractor + ': ' + r.local + ' local', smme: r.businessName + ' – ' + r.sector }[reg] || '';
   }
 
   function monthsList() {
@@ -424,7 +425,7 @@
     if (v == null) return '';
     if (forExport) return c.type === 'number' ? Number(v) : v;
     if (c.type === 'date' || c.type === 'month') return fmtDate(v);
-    if (c.key === 'value' || c.key === 'amount' || c.key === 'localSpend') return money(v);
+    if (c.key === 'value' || c.key === 'amount' || c.key === 'localSpend') return v === '' ? '<span class="muted">not reported</span>' : money(v);
     return esc(v);
   }
 
@@ -469,7 +470,7 @@
           return `<tr class="clickable" data-open="${reg}:${r.id}">${cols.map(c => {
             if (c.key === 'status') return `<td><span class="pill ${statusClass(r.status)}">${esc(r.status)}</span>${slaPill(reg, r)}</td>`;
             const cls = [c.mono ? 'mono' : '', c.num || c.type === 'number' ? 'num' : '', c.type === 'textarea' ? 'clip' : '', (c.key === '_ack' && m.ackLate) || (c.key === '_open' && m.overdue) ? 'bad' : ''].join(' ');
-            return `<td class="${cls}">${cellValue(reg, r, c)}</td>`; }).join('')}</tr>`; }).join('') || `<tr><td colspan="${cols.length}" class="empty">No records match.</td></tr>`}
+            return `<td class="${cls}">${c.type === 'textarea' ? `<div class="cl">${cellValue(reg, r, c)}</div>` : cellValue(reg, r, c)}</td>`; }).join('')}</tr>`; }).join('') || `<tr><td colspan="${cols.length}" class="empty">No records match.</td></tr>`}
       </tbody></table></div></section>`;
   }
 
@@ -802,7 +803,7 @@
     if (pr.length) autos.push({ auto: true, area: (t.registerArea || {}).procurement || t.areas[1], progress: `Local procurement logged for ${fmtDate(to.slice(0, 7))}: ${money(pr.reduce((a, r) => a + (+r.value || 0), 0))} with ${new Set(pr.map(r => r.smme)).size} local SMMEs.`, risks: 'none', outstanding: 'none', actions: 'none' });
     const hc = db.records.headcount.filter(r => r.projectId === p.id && r.status !== 'Pending review');
     if (hc.length) { const m = hc.map(r => r.month).sort().pop(); const rows = hc.filter(r => r.month === m); const L = rows.reduce((a, r) => a + (+r.local || 0), 0);
-      autos.push({ auto: true, area: (t.registerArea || {}).employment || t.areas[0], progress: `Local workers per latest contractor returns (${fmtDate(m)}): ${L} (${L ? Math.round(rows.reduce((a, r) => a + (+r.women || 0), 0) / L * 100) : 0}% women, ${L ? Math.round(rows.reduce((a, r) => a + (+r.youth || 0), 0) / L * 100) : 0}% youth).`, risks: 'none', outstanding: 'none', actions: 'none' }); }
+      autos.push({ auto: true, area: (t.registerArea || {}).employment || t.areas[0], progress: `Local workers per latest contractor returns (${fmtDate(m)}): ${L} ${rows.some(r => +r.women) ? `(${Math.round(rows.reduce((a, r) => a + (+r.women || 0), 0) / L * 100)}% women, ${Math.round(rows.reduce((a, r) => a + (+r.youth || 0), 0) / L * 100)}% youth)` : '(town and contractor breakdown per dashboard)'}.`, risks: 'none', outstanding: 'none', actions: 'none' }); }
     autos.forEach(a => { a.areaIdx = t.areas.indexOf(a.area); a.prio = -1; a.take = a.areaIdx >= 0 && state.reportAutoLines !== false; a.why = 'Automatic summary'; a.last = ''; });
     const all = out.concat(autos);
     const sorted = all.filter(x => x.take && x.areaIdx >= 0).sort((a, b) => a.areaIdx - b.areaIdx || a.prio - b.prio || b.last.localeCompare(a.last));
