@@ -15,10 +15,13 @@ A clickable prototype for Coombs Consulting. It shows how stakeholder engagement
 | **Capture** | Phone-friendly forms with dropdowns from each project's lists, a photo for evidence, GPS location and auto reference numbers (e.g. `NOT-G-DV-016`). Works offline once loaded |
 | **Stakeholder form** | Public, low-data form per project (`#/s/NOT`): register a business, report a problem (anonymous allowed), request support, check a reference |
 | **Review** | Stakeholder and contractor submissions wait here for the SEM to approve, verify or reject |
-| **Client reports** | Builds each client's own report format (e.g. the Anthem weekly report) for a chosen project and week. It pulls open items, anything updated or closed in the week, and Critical/High risks first, plus automatic procurement and headcount lines. Copy it into email/Word, or download Excel or PDF. Items can be left out or forced in, and the wording is edited on each record (Client report wording section) and carries forward week to week. Headings and mapping are set per client in Setup |
+| **Client reports** | Every report each client asks for, built from the same records. Pick a report at the top: **Excel table** (e.g. Anthem's weekly table); **Word reports** with the client's exact headings (e.g. CNWE's weekly SE report and monthly ED insert), where tables and per-town paragraphs fill themselves and short text boxes (auto-drafted) hold Lizelle's own words, downloadable as .docx with real Word heading styles or copied straight into Word; and **Excel workbooks** (e.g. monthly CLO trackers: one workbook per town with GRV, CSE, REQ and SE Register tabs). Reporting periods follow each client's week (e.g. Wednesday–Tuesday) and month cycles |
+| **Manage reports** (Setup) | Per client/project: add reports from the **library** (Coombs standard weekly, monthly and CLO trackers, plus the CNWE formats), then rename, re-order and re-head sections, choose what fills each section, and set the day report weeks end. Each client's copy is independent, so new clients can start on the Coombs standard set |
 | **Alerts** | Reminders before deadlines, overdue alerts and grievance escalation steps, shown as the WhatsApp and email messages the live system would send. Lizelle also gets a weekly summary preview |
 | **Setup** | Clients and projects. Each project has its own towns, contractors, SEP categories and deadlines (grievances, requests, employment issues, contractor returns, "due soon" warning). It also has a grievance escalation ladder, a **who can submit each form** grid (CLO / site contractor / public) and a stakeholder link with QR code |
 | **Switch user (demo)** | Developer shortcut to jump between accounts without signing out (hidden for client logins): Lizelle (SEM admin); two CLOs who only see their own towns; two site contractors who only see their own company's forms and records, and whose submissions go to review; two client viewers (read-only, own projects only, personal details hidden); or a stakeholder using the public form |
+
+**Report content:** each record lands under a report section by its register and SEP code (e.g. JOB → Employment & labour, a taxi issue → Local transport). It can be moved with *Word report section*, marked *Success* or *Challenge* for the monthly highlights, and engagements with a future date count as *Planned* for the upcoming-engagement tables. New registers: **Community incidents** (actual incidents vs developments to monitor) and **Community offices** (position and outstanding action per town).
 
 **Deadline flags:** items show an amber **Due in Xd** pill a few days before the deadline and a red **Overdue** / **Not acknowledged** pill after it. They appear on the dashboard, in the registers and on each record. Late contractor monthly returns are flagged on the dashboard and on the contractor's own home screen.
 
@@ -42,8 +45,8 @@ Open a terminal in this folder and run `python -m http.server 8000`, then browse
 
 ## Technical notes
 
-- Plain HTML, CSS and JavaScript, with no build step. The libraries load from the jsDelivr CDN: Chart.js (charts), SheetJS (Excel export) and qrcodejs (QR codes).
-- `js/data.js`: register schemas (the fields of every form and register) and the demo data generator. Add or change a field there and the form, table and exports all follow.
+- Plain HTML, CSS and JavaScript, with no build step. The libraries load from the jsDelivr CDN: Chart.js (charts), SheetJS (Excel export), qrcodejs (QR codes) and docx (Word export).
+- `js/data.js`: register schemas (the fields of every form and register), the report template library and the demo data generator. Add or change a field there and the form, table and exports all follow.
 - `js/app.js`: screens, roles, dashboard, exports.
 - `sw.js` + `manifest.webmanifest`: offline caching and "Add to home screen".
 - Production path: swap localStorage for a hosted database (e.g. Supabase/Postgres) with user logins, role-based access, file storage for evidence, background sync for offline capture, and WhatsApp/SMS notifications.
